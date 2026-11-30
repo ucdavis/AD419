@@ -21,7 +21,7 @@ SELECT
     ISNULL(proj.[Description], '')   AS [Project_Description],
     e.[Activity],
     ISNULL(act.[Description], '')    AS [Activity_Description],
-    ISNULL(pi.[Names], '')           AS [PI_Name],
+    COALESCE(pi.[Names], pgmPi.[Names], '') AS [PI_Name],
     e.[FinancialDepartment]          AS [Financial_Department],
     ISNULL(dept.[Description], '')   AS [Financial_Department_Description],
     e.[Fund],
@@ -48,15 +48,25 @@ LEFT JOIN [data].[ChartSegments] dept
     ON dept.[SegmentName] = 'FinancialDepartment' AND dept.[Code] = e.[FinancialDepartment]
 LEFT JOIN [data].[Titles] t
     ON t.[TitleCode] = e.[JobCode]
--- Several NIFA projects can share an AE project; take one PI list so the
--- expense is not repeated.
+-- The PI comes from the cycle's project list first. Several NIFA projects can
+-- share an AE project; take one PI list so the expense is not repeated.
 LEFT JOIN (
-    SELECT p.[AEProjectNumber], MIN(p.[PrincipalInvestigatorNames]) AS [Names]
+    SELECT p.[AEProjectNumber], MIN(NULLIF(p.[PrincipalInvestigatorNames], '')) AS [Names]
     FROM [data].[Projects] p
     WHERE p.[AEProjectNumber] IS NOT NULL
     GROUP BY p.[AEProjectNumber]
 ) pi
     ON pi.[AEProjectNumber] = e.[Project]
+-- An included expense can sit on an AE project that is not on the project
+-- list, or is listed with no PI. PGM still knows the PI, so fall back to it by
+-- AE project number. PGM can hold several rows for one project number.
+LEFT JOIN (
+    SELECT pgm.[ProjectNumber], MIN(NULLIF(pgm.[PrincipalInvestigatorNames], '')) AS [Names]
+    FROM [data].[PGMProjects] pgm
+    WHERE pgm.[ProjectNumber] IS NOT NULL
+    GROUP BY pgm.[ProjectNumber]
+) pgmPi
+    ON pgmPi.[ProjectNumber] = e.[Project]
 LEFT JOIN (
     SELECT DISTINCT s.[ExpenseId]
     FROM [data].[StagedAssociations] s

@@ -104,6 +104,37 @@ public sealed class AssociationsAppViewsSqlIntegrationTests(SqlServerDataDbFixtu
     }
 
     [Fact]
+    public async Task Expenses_view_takes_the_PI_from_PGM_when_the_project_list_has_none()
+    {
+        // An included expense can sit on an AE project that is not on the
+        // cycle's NIFA project list. PGM still knows its PI, and departments
+        // group by that name in the Associations app.
+        await using var connection = await OpenClearedAsync();
+        await SeedOrgRAsync(connection);
+        await InsertProjectAsync(connection, "1000001", "CA-D-ABC-1001-CG", aeProject: "AE-A", piNames: "Roe, Rick");
+        await InsertProjectAsync(connection, "1000002", "CA-D-ABC-1002-CG", aeProject: "AE-C", piNames: null);
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[PGMProjects] ([ProjectId], [ProjectNumber], [PrincipalInvestigatorNames]) VALUES
+                (1, 'AE-A', 'Other, Olga'),
+                (2, 'AE-B', 'Poe, Pat'),
+                (3, 'AE-B', NULL),
+                (4, 'AE-C', 'Coe, Cal');
+            """);
+        var listed = await InsertExpenseAsync(connection, project: "AE-A");
+        var pgmOnly = await InsertExpenseAsync(connection, project: "AE-B");
+        var listedWithoutPi = await InsertExpenseAsync(connection, project: "AE-C");
+
+        var names = (await connection.QueryAsync<(int ExpenseId, string PiName)>(
+            "SELECT [ExpenseID], [PI_Name] FROM [data].[v_AssociationsAppExpenses]")).ToDictionary(r => r.ExpenseId, r => r.PiName);
+
+        names.Should().HaveCount(3);
+        names[listed].Should().Be("Roe, Rick");
+        names[pgmOnly].Should().Be("Poe, Pat");
+        names[listedWithoutPi].Should().Be("Coe, Cal");
+    }
+
+    [Fact]
     public async Task Expenses_view_maps_columns_and_descriptions()
     {
         await using var connection = await OpenClearedAsync();
