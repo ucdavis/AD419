@@ -7,6 +7,12 @@ internal sealed class FakeAssociationsAppStore : IAssociationsAppStore
 {
     public List<string> Calls { get; } = [];
     public int ManualAssociationCount { get; set; }
+
+    /// <summary>The year the target is set to. Last year's until a write changes it.</summary>
+    public int? CurrentFiscalYear { get; set; } = 2025;
+    public CancellationToken? LoadToken { get; private set; }
+    public CancellationToken? SwapToken { get; private set; }
+    public CancellationToken? DropToken { get; private set; }
     public SwapExpectations? Expected { get; private set; }
     public IReadOnlyDictionary<string, DataTable>? Loaded { get; private set; }
     public Exception? ColumnsFailure { get; set; }
@@ -54,6 +60,9 @@ internal sealed class FakeAssociationsAppStore : IAssociationsAppStore
         return Task.FromResult<IReadOnlyList<TargetColumn>>(Columns);
     }
 
+    public Task<int?> GetCurrentFiscalYearAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(CurrentFiscalYear);
+
     public Task<int> CountManualAssociationsAsync(CancellationToken cancellationToken)
     {
         Calls.Add("count");
@@ -63,6 +72,7 @@ internal sealed class FakeAssociationsAppStore : IAssociationsAppStore
     public async Task LoadAsync(IReadOnlyDictionary<string, DataTable> fittedRows, CancellationToken cancellationToken)
     {
         Calls.Add("load");
+        LoadToken = cancellationToken;
         LoadEntered.TrySetResult();
         if (LoadGate is not null)
         {
@@ -80,18 +90,21 @@ internal sealed class FakeAssociationsAppStore : IAssociationsAppStore
     public Task SwapAsync(SwapExpectations expected, CancellationToken cancellationToken)
     {
         Calls.Add("swap");
+        SwapToken = cancellationToken;
         if (SwapFailure is not null)
         {
             throw SwapFailure;
         }
 
         Expected = expected;
+        CurrentFiscalYear = expected.FiscalYear;
         return Task.CompletedTask;
     }
 
     public Task DropLoadTablesAsync(CancellationToken cancellationToken)
     {
         Calls.Add("drop");
+        DropToken = cancellationToken;
         if (DropFailure is not null)
         {
             throw DropFailure;

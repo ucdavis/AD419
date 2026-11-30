@@ -73,6 +73,21 @@ public class AssociationsAppWrite
     [Precision(19, 6)]
     public decimal AssociationFteTotal { get; set; }
 
+    // The same four totals as read from staging, before values were rounded
+    // to the Associations app's column scales. A difference from the written
+    // totals is the rounding.
+    [Precision(19, 4)]
+    public decimal SourceExpenseTotal { get; set; }
+
+    [Precision(19, 6)]
+    public decimal SourceExpenseFteTotal { get; set; }
+
+    [Precision(19, 4)]
+    public decimal SourceAssociationTotal { get; set; }
+
+    [Precision(19, 6)]
+    public decimal SourceAssociationFteTotal { get; set; }
+
     /// <summary>Manual associations that were in the Associations app and were replaced by this write.</summary>
     public int ManualAssociationsDiscarded { get; set; }
 

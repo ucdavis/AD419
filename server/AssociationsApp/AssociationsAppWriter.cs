@@ -33,15 +33,11 @@ public sealed class AssociationsAppWriter(
 
         try
         {
-            // Until this run has written, the Associations app holds last
-            // year's rows, and confirming the stage has nothing of this
-            // cycle's to lose. A reset is different: it is only offered once
-            // people may be working in the Associations app, so it always
-            // counts, even when the run has no record of a write (the stage
-            // was confirmed before this feature, or a record was lost).
+            // While the Associations app still holds last year's rows,
+            // confirming the stage has nothing of this cycle's to lose.
+            // Otherwise the write counts what people would lose and asks.
             var discarded = 0;
-            var isReset = kind == AssociationsAppWriteKind.Reset;
-            if (isReset || await HasSuccessfulWriteAsync(run, cancellationToken))
+            if (await TargetMayHoldThisCycleAsync(run, kind, cancellationToken))
             {
                 discarded = await store.CountManualAssociationsAsync(cancellationToken);
                 if (discarded > 0 && !discardManualAssociations)
@@ -115,6 +111,10 @@ public sealed class AssociationsAppWriter(
         // database and its tables are there.
         var columns = await store.GetTargetColumnsAsync(cancellationToken);
         var rows = await source.ReadAsync(fiscalYear, cancellationToken);
+        write.SourceExpenseTotal = Sum(rows[AssociationsAppTables.Expenses], "Expenses");
+        write.SourceExpenseFteTotal = Sum(rows[AssociationsAppTables.Expenses], "FTE");
+        write.SourceAssociationTotal = Sum(rows[AssociationsAppTables.Associations], "Expenses");
+        write.SourceAssociationFteTotal = Sum(rows[AssociationsAppTables.Associations], "FTE");
         var fit = ValueFitter.Fit(rows, columns);
         await EnsureNoExcludedProjectsAsync(fit.Tables, cancellationToken);
 
@@ -139,12 +139,26 @@ public sealed class AssociationsAppWriter(
             ? null
             : Truncate(JsonSerializer.Serialize(fit.Truncations), 2000);
 
+        if (write.SourceExpenseTotal != write.ExpenseTotal || write.SourceAssociationTotal != write.AssociationTotal)
+        {
+            logger.LogInformation(
+                "Rounding to the Associations app columns changed the totals: expenses {SourceExpenseTotal} to {ExpenseTotal}, associations {SourceAssociationTotal} to {AssociationTotal}",
+                write.SourceExpenseTotal,
+                write.ExpenseTotal,
+                write.SourceAssociationTotal,
+                write.AssociationTotal);
+        }
+
+        // The load only fills the load tables, so it can be abandoned. From
+        // the swap on, the write runs to its end whatever happens to the
+        // request: a swap cancelled part way would leave nobody knowing
+        // whether donbot committed, and the record of it must be saved.
         await store.LoadAsync(fit.Tables, cancellationToken);
-        await store.SwapAsync(expected, cancellationToken);
+        await store.SwapAsync(expected, CancellationToken.None);
 
         try
         {
-            await store.DropLoadTablesAsync(cancellationToken);
+            await store.DropLoadTablesAsync(CancellationToken.None);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -199,6 +213,30 @@ public sealed class AssociationsAppWriter(
         }
 
         return total;
+    }
+
+    // Three signs that the target's associations are this cycle's work:
+    //   a reset, which is only offered once people may be working there,
+    //   even when the run has no record of a write;
+    //   a successful write on record for this run;
+    //   the target itself being set to this cycle's year. This app's records
+    //   alone are not enough: another environment may have written, or the
+    //   app database may have been restored or lost a record.
+    private async Task<bool> TargetMayHoldThisCycleAsync(WorkflowRun run, string kind, CancellationToken cancellationToken)
+    {
+        if (kind == AssociationsAppWriteKind.Reset || await HasSuccessfulWriteAsync(run, cancellationToken))
+        {
+            return true;
+        }
+
+        if (!FiscalYearCycle.TryParse(run.FiscalYear, out var cycle))
+        {
+            // The write fails on this just below, with its own message.
+            return false;
+        }
+
+        var targetYear = await store.GetCurrentFiscalYearAsync(cancellationToken);
+        return targetYear == cycle.CycleEnd.Year;
     }
 
     private Task<bool> HasSuccessfulWriteAsync(WorkflowRun run, CancellationToken cancellationToken) =>

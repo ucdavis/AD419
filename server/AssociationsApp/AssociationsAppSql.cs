@@ -1,3 +1,4 @@
+using System.Data;
 using System.Globalization;
 using System.Text;
 
@@ -52,6 +53,10 @@ public static class AssociationsAppSql
             ORDER BY t.[name], c.[column_id];
             """;
     }
+
+    /// <summary>The highest year in CurrentFiscalYear, or -1 when it has no rows.</summary>
+    public static string CurrentFiscalYearQuery(string database) =>
+        $"SELECT ISNULL(MAX(CAST([FiscalYear] AS INT)), -1) FROM {Table(database, AssociationsAppTables.CurrentFiscalYear)};";
 
     /// <summary>Associations on expenses people can edit in the Associations app.</summary>
     public static string CountManualAssociationsQuery(string database) =>
@@ -168,24 +173,102 @@ public static class AssociationsAppSql
         return sql.ToString();
     }
 
-    /// <summary>Column definition text for a temp table that mirrors a target column.</summary>
-    public static string ColumnDefinition(TargetColumn column)
+    // SQL Server allows at most 1000 rows in one VALUES list.
+    public const int MaxRowsPerInsert = 1000;
+
+    /// <summary>
+    /// INSERT statements that put the rows into the table's load table, up to
+    /// <paramref name="rowsPerBatch"/> rows each. The values are written as
+    /// literals so each statement runs whole on the target server. An insert
+    /// across a linked server with a four part name goes row by row instead.
+    /// </summary>
+    public static IEnumerable<string> InsertBatches(
+        string database,
+        string table,
+        DataTable rows,
+        int rowsPerBatch = MaxRowsPerInsert)
     {
-        var type = column.SqlType.ToLowerInvariant();
-        switch (type)
+        var names = string.Join(", ", rows.Columns.Cast<DataColumn>().Select(column => $"[{column.ColumnName.Replace("]", "]]")}]"));
+        var header = $"INSERT INTO {LoadTable(database, table)} ({names}) VALUES\n";
+
+        for (var start = 0; start < rows.Rows.Count; start += rowsPerBatch)
         {
-            case "char":
-            case "varchar":
-            case "nchar":
-            case "nvarchar":
-                var length = column.MaxLength is null ? "max" : Number(column.MaxLength.Value);
-                return $"[{column.Name}] {type}({length}) NULL";
-            case "decimal":
-            case "numeric":
-                return $"[{column.Name}] {type}({Number(column.Precision ?? 18)}, {Number(column.Scale ?? 0)}) NULL";
-            default:
-                return $"[{column.Name}] {type} NULL";
+            var sql = new StringBuilder(header);
+            var end = Math.Min(start + rowsPerBatch, rows.Rows.Count);
+            for (var index = start; index < end; index++)
+            {
+                var values = rows.Rows[index].ItemArray.Select(value => Literal(value!));
+                sql.Append('(').Append(string.Join(", ", values)).Append(index == end - 1 ? ");" : "),\n");
+            }
+
+            yield return sql.ToString();
         }
+    }
+
+    /// <summary>A value as T-SQL literal text.</summary>
+    public static string Literal(object value)
+    {
+        switch (value)
+        {
+            case DBNull:
+                return "NULL";
+            case string text:
+                return TextLiteral(text);
+            case bool flag:
+                return flag ? "1" : "0";
+            case byte or short or int or long:
+                return Convert.ToInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
+            case decimal number:
+                return Number(number);
+            case double number:
+                if (double.IsNaN(number) || double.IsInfinity(number))
+                {
+                    break;
+                }
+
+                // An exponent makes it a float literal, not a decimal one.
+                var formatted = number.ToString("R", CultureInfo.InvariantCulture);
+                return formatted.Contains('E') ? formatted : formatted + "E0";
+            case DateTime date:
+                return $"'{date.ToString("yyyy-MM-ddTHH:mm:ss.fff", CultureInfo.InvariantCulture)}'";
+        }
+
+        throw new AssociationsAppWriteException(
+            $"A value of type {value.GetType().Name} ({Convert.ToString(value, CultureInfo.InvariantCulture)}) cannot be written to the Associations app.");
+    }
+
+    // Quotes are doubled. A backslash followed by a line break would be
+    // dropped by T-SQL as a line continuation, so the literal is ended after
+    // the backslash and the line break added with NCHAR.
+    private static string TextLiteral(string text)
+    {
+        var sql = new StringBuilder("N'");
+        for (var index = 0; index < text.Length; index++)
+        {
+            var character = text[index];
+            if (character == '\'')
+            {
+                sql.Append("''");
+                continue;
+            }
+
+            sql.Append(character);
+            if (character != '\\' || index + 1 >= text.Length || (text[index + 1] != '\r' && text[index + 1] != '\n'))
+            {
+                continue;
+            }
+
+            sql.Append('\'');
+            while (index + 1 < text.Length && (text[index + 1] == '\r' || text[index + 1] == '\n'))
+            {
+                index++;
+                sql.Append(text[index] == '\r' ? " + NCHAR(13)" : " + NCHAR(10)");
+            }
+
+            sql.Append(" + N'");
+        }
+
+        return sql.Append('\'').ToString();
     }
 
     public static string Table(string database, string table) => $"[{database}].[dbo].[{table}]";

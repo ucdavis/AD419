@@ -10,8 +10,11 @@ namespace Server.Tests.SqlIntegration;
 
 [Trait("Category", "SqlIntegration")]
 [Collection(SqlIntegrationCollection.Name)]
-public sealed class AssociationsAppStoreSqlIntegrationTests(SqlServerDataDbFixture fixture)
+public class AssociationsAppStoreSqlIntegrationTests(SqlServerDataDbFixture fixture)
 {
+    // The linked server subclass runs every test here through EXEC (...) AT.
+    protected virtual bool Linked => false;
+
     [Fact]
     public async Task GetTargetColumns_returns_definitions_for_all_five_tables()
     {
@@ -64,7 +67,7 @@ public sealed class AssociationsAppStoreSqlIntegrationTests(SqlServerDataDbFixtu
     public async Task GetTargetColumns_fails_when_database_is_missing()
     {
         var (_, options) = await CreateAsync();
-        var missing = new AssociationsAppOptions { ConnectionString = options.ConnectionString, Database = "NoSuchDatabase_1" };
+        var missing = new AssociationsAppOptions { ConnectionString = options.ConnectionString, Database = "NoSuchDatabase_1", LinkedServer = options.LinkedServer };
         var store = CreateStore(missing);
 
         var act = () => store.GetTargetColumnsAsync(CancellationToken.None);
@@ -77,7 +80,7 @@ public sealed class AssociationsAppStoreSqlIntegrationTests(SqlServerDataDbFixtu
     public async Task Every_operation_fails_clearly_when_the_database_is_not_configured()
     {
         var (_, options) = await CreateAsync();
-        var store = CreateStore(new AssociationsAppOptions { ConnectionString = options.ConnectionString });
+        var store = CreateStore(new AssociationsAppOptions { ConnectionString = options.ConnectionString, LinkedServer = options.LinkedServer });
 
         var act = () => store.GetTargetColumnsAsync(CancellationToken.None);
 
@@ -98,17 +101,43 @@ public sealed class AssociationsAppStoreSqlIntegrationTests(SqlServerDataDbFixtu
     }
 
     [Fact]
-    public async Task A_bulk_copy_failure_is_a_write_error_not_a_crash()
+    public async Task A_load_failure_is_a_write_error_not_a_crash()
     {
         var (store, _) = await CreateAsync();
         var (rows, _) = await NewRowsAsync(store);
-        // A column the load table does not have: bulk copy rejects the mapping.
+        // A column the load table does not have.
         rows[AssociationsAppTables.ProjXOrgR].Columns.Add("NotAColumn", typeof(string));
 
         var act = () => store.LoadAsync(rows, CancellationToken.None);
 
         (await act.Should().ThrowAsync<AssociationsAppWriteException>())
-            .Which.Message.Should().Contain("Associations app");
+            .Which.Message.Should().ContainAll("Associations app", "NotAColumn");
+    }
+
+    [Fact]
+    public async Task Load_carries_many_rows_and_awkward_text_unchanged()
+    {
+        var (store, options) = await CreateAsync();
+        var (rows, _) = await NewRowsAsync(store);
+        var projects = rows[AssociationsAppTables.Project];
+        projects.Rows.Clear();
+        var awkward = "O'Brien \"x\"; DROP TABLE dbo.Project; -- \\\nnext 100% [a] é";
+        for (var id = 1; id <= 2500; id++)
+        {
+            var row = projects.NewRow();
+            row["Accession"] = id.ToString("D7", System.Globalization.CultureInfo.InvariantCulture);
+            row["Title"] = id == 1234 ? awkward : $"Title {id}";
+            row["idProject"] = id;
+            projects.Rows.Add(row);
+        }
+
+        await store.LoadAsync(rows, CancellationToken.None);
+
+        await using var connection = AssociationsAppTargetDatabase.Open(options);
+        (await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.Load_Project")).Should().Be(2500);
+        (await connection.ExecuteScalarAsync<string>("SELECT Title FROM dbo.Load_Project WHERE Accession = '0001234'"))
+            .Should().Be(awkward);
+        (await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM dbo.Project")).Should().Be(0);
     }
 
     [Fact]
@@ -326,6 +355,17 @@ public sealed class AssociationsAppStoreSqlIntegrationTests(SqlServerDataDbFixtu
     }
 
     [Fact]
+    public async Task GetCurrentFiscalYear_reads_the_target_year()
+    {
+        var (store, options) = await CreateAsync();
+
+        (await store.GetCurrentFiscalYearAsync(CancellationToken.None)).Should().Be(2025);
+
+        await ExecuteAsync(options, "DELETE FROM dbo.CurrentFiscalYear;");
+        (await store.GetCurrentFiscalYearAsync(CancellationToken.None)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task CountManualAssociations_counts_associations_on_associable_expenses()
     {
         var (store, options) = await CreateAsync();
@@ -342,7 +382,7 @@ public sealed class AssociationsAppStoreSqlIntegrationTests(SqlServerDataDbFixtu
 
     private async Task<(LinkedServerAssociationsAppStore Store, AssociationsAppOptions Options)> CreateAsync()
     {
-        var options = await AssociationsAppTargetDatabase.CreateAsync(fixture);
+        var options = await AssociationsAppTargetDatabase.CreateAsync(fixture, Linked);
         return (CreateStore(options), options);
     }
 

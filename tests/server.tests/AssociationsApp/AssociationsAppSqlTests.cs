@@ -1,3 +1,4 @@
+using System.Data;
 using System.Globalization;
 using FluentAssertions;
 using Server.AssociationsApp;
@@ -19,6 +20,66 @@ public class AssociationsAppSqlTests
     {
         AssociationsAppSql.ForServer("SELECT 'a'", "CAES-DONBOT")
             .Should().Be("EXEC (N'SELECT ''a''') AT [CAES-DONBOT];");
+    }
+
+    [Fact]
+    public void InsertBatches_writes_one_statement_of_typed_literals()
+    {
+        var rows = new DataTable();
+        rows.Columns.Add("Id", typeof(int));
+        rows.Columns.Add("Name", typeof(string));
+        rows.Columns.Add("Amount", typeof(decimal));
+        rows.Columns.Add("Rate", typeof(double));
+        rows.Columns.Add("Flag", typeof(byte));
+        rows.Rows.Add(1, "O'Brien", 12.50m, 0.25d, (byte)1);
+        rows.Rows.Add(2, DBNull.Value, DBNull.Value, DBNull.Value, DBNull.Value);
+
+        var load = AssociationsAppSql.LoadTable("db", AssociationsAppTables.Project);
+        AssociationsAppSql.InsertBatches("db", AssociationsAppTables.Project, rows).Should().Equal(
+            $"INSERT INTO {load} ([Id], [Name], [Amount], [Rate], [Flag]) VALUES\n" +
+            "(1, N'O''Brien', 12.50, 0.25E0, 1),\n" +
+            "(2, NULL, NULL, NULL, NULL);");
+    }
+
+    [Fact]
+    public void InsertBatches_splits_rows_and_skips_empty_tables()
+    {
+        var rows = new DataTable();
+        rows.Columns.Add("Id", typeof(int));
+        AssociationsAppSql.InsertBatches("db", AssociationsAppTables.Project, rows).Should().BeEmpty();
+
+        for (var id = 1; id <= 5; id++)
+        {
+            rows.Rows.Add(id);
+        }
+
+        var batches = AssociationsAppSql.InsertBatches("db", AssociationsAppTables.Project, rows, rowsPerBatch: 2).ToList();
+        batches.Should().HaveCount(3);
+        batches[2].Should().EndWith("VALUES\n(5);");
+    }
+
+    [Theory]
+    // T-SQL drops a backslash followed by a line break inside a literal.
+    [InlineData("a\\\nb", "N'a\\' + NCHAR(10) + N'b'")]
+    [InlineData("a\\\r\nb", "N'a\\' + NCHAR(13) + NCHAR(10) + N'b'")]
+    [InlineData("a\\b", "N'a\\b'")]
+    [InlineData("x'); DROP TABLE t; --", "N'x''); DROP TABLE t; --'")]
+    public void Literal_keeps_text_exactly(string value, string expected)
+    {
+        AssociationsAppSql.Literal(value).Should().Be(expected);
+    }
+
+    [Fact]
+    public void Literal_formats_other_types_and_rejects_what_it_cannot_write()
+    {
+        AssociationsAppSql.Literal(true).Should().Be("1");
+        AssociationsAppSql.Literal(1e-7d).Should().Be("1E-07");
+        AssociationsAppSql.Literal(new DateTime(2026, 9, 30, 13, 5, 6)).Should().Be("'2026-09-30T13:05:06.000'");
+
+        var nan = () => AssociationsAppSql.Literal(double.NaN);
+        nan.Should().Throw<AssociationsAppWriteException>();
+        var unknown = () => AssociationsAppSql.Literal(new object());
+        unknown.Should().Throw<AssociationsAppWriteException>();
     }
 
     [Fact]

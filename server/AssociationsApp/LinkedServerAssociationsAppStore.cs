@@ -15,9 +15,9 @@ namespace Server.AssociationsApp;
 /// that spanned the datamart server and donbot would need MSDTC; the swap's
 /// transaction lives entirely inside the batch that runs on donbot.
 ///
-/// The linked server path is not covered by automated tests, only the direct
-/// path is. database/donbot/associations-app-setup.sql holds the manual
-/// checks for it.
+/// Tests run both paths; the linked one goes through a linked server that
+/// points back at the test container. database/donbot/associations-app-setup.sql
+/// holds the manual checks for the real one.
 /// </summary>
 public sealed class LinkedServerAssociationsAppStore(
     IOptions<AssociationsAppOptions> options,
@@ -75,6 +75,14 @@ public sealed class LinkedServerAssociationsAppStore(
         });
     }
 
+    public async Task<int?> GetCurrentFiscalYearAsync(CancellationToken cancellationToken)
+    {
+        _options.Validate();
+        var year = await RunAsync(connection =>
+            ScalarAsync(connection, AssociationsAppSql.CurrentFiscalYearQuery(_options.Database!), cancellationToken));
+        return year < 0 ? null : year;
+    }
+
     public async Task<int> CountManualAssociationsAsync(CancellationToken cancellationToken)
     {
         _options.Validate();
@@ -88,46 +96,26 @@ public sealed class LinkedServerAssociationsAppStore(
     {
         _options.Validate();
         var database = _options.Database!;
-        var hasLinkedServer = !string.IsNullOrEmpty(_options.LinkedServer);
-        // Temp tables on the near side need the target types.
-        var columns = hasLinkedServer ? await GetTargetColumnsAsync(cancellationToken) : [];
 
         await RunAsync(async connection =>
         {
             await ExecuteAsync(connection, AssociationsAppSql.CreateLoadTablesBatch(database), cancellationToken);
 
+            // Each statement carries its rows as literals and runs whole on
+            // the target server. Bulk copy cannot target a linked server, and
+            // an insert across one with a four part name goes row by row.
             foreach (var table in AssociationsAppTables.InsertOrder)
             {
                 var rows = fittedRows[table];
-                var loadTable = AssociationsAppSql.LoadTable(database, table);
-                logger.LogInformation("Loading {Rows} rows into {LoadTable}", rows.Rows.Count, loadTable);
+                logger.LogInformation(
+                    "Loading {Rows} rows into {LoadTable}",
+                    rows.Rows.Count,
+                    AssociationsAppSql.LoadTable(database, table));
 
-                if (!hasLinkedServer)
+                foreach (var batch in AssociationsAppSql.InsertBatches(database, table, rows))
                 {
-                    await BulkCopyAsync(connection, loadTable, rows, cancellationToken);
-                    continue;
+                    await ExecuteAsync(connection, batch, cancellationToken);
                 }
-
-                // Bulk copy cannot target a linked server. Land the rows in a
-                // session temp table here, then insert across in one
-                // statement, outside any transaction.
-                var temp = $"#{AssociationsAppTables.LoadName(table)}";
-                var definitions = rows.Columns.Cast<DataColumn>()
-                    .Select(column => AssociationsAppSql.ColumnDefinition(columns.First(target =>
-                        string.Equals(target.Table, table, StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(target.Name, column.ColumnName, StringComparison.OrdinalIgnoreCase))));
-                await using (var create = Command(connection, $"CREATE TABLE [{temp}] ({string.Join(", ", definitions)});"))
-                {
-                    await create.ExecuteNonQueryAsync(cancellationToken);
-                }
-
-                await BulkCopyAsync(connection, $"[{temp}]", rows, cancellationToken);
-
-                var names = string.Join(", ", rows.Columns.Cast<DataColumn>().Select(column => $"[{column.ColumnName}]"));
-                var insert =
-                    $"INSERT INTO [{_options.LinkedServer}].{loadTable} ({names}) SELECT {names} FROM [{temp}]; DROP TABLE [{temp}];";
-                await using var command = Command(connection, insert);
-                await command.ExecuteNonQueryAsync(cancellationToken);
             }
 
             return 0;
@@ -182,8 +170,8 @@ public sealed class LinkedServerAssociationsAppStore(
         }
         catch (Exception ex) when (ex is InvalidOperationException or InvalidCastException)
         {
-            // A missing connection string, a bulk copy mapping or conversion
-            // error, or catalog columns coming back as another type. The
+            // A missing connection string, or catalog columns coming back as
+            // another type. The
             // person confirming the stage needs the reason, not a crash.
             logger.LogError(ex, "Associations app write could not run");
             throw new AssociationsAppWriteException(
@@ -220,30 +208,6 @@ public sealed class LinkedServerAssociationsAppStore(
         {
             CommandTimeout = DataDbConnection.ImportCommandTimeoutSeconds,
         };
-
-    private static async Task BulkCopyAsync(
-        SqlConnection connection,
-        string destination,
-        DataTable rows,
-        CancellationToken cancellationToken)
-    {
-        if (rows.Rows.Count == 0)
-        {
-            return;
-        }
-
-        using var bulkCopy = new SqlBulkCopy(connection)
-        {
-            DestinationTableName = destination,
-            BulkCopyTimeout = DataDbConnection.ImportCommandTimeoutSeconds,
-        };
-        foreach (DataColumn column in rows.Columns)
-        {
-            bulkCopy.ColumnMappings.Add(column.ColumnName, column.ColumnName);
-        }
-
-        await bulkCopy.WriteToServerAsync(rows, cancellationToken);
-    }
 
     // sys.columns reports length in bytes; -1 is (max).
     private static int? CharacterLength(string type, int maxLength)

@@ -16,6 +16,13 @@ public interface IAssociationsAppStore
     /// </summary>
     Task<IReadOnlyList<TargetColumn>> GetTargetColumnsAsync(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The fiscal year the Associations app is set to, or null when its
+    /// CurrentFiscalYear table is empty. Once it equals this cycle's year,
+    /// the target holds this cycle's data, whatever this app has on record.
+    /// </summary>
+    Task<int?> GetCurrentFiscalYearAsync(CancellationToken cancellationToken);
+
     /// <summary>Associations on expenses people can edit in the Associations app.</summary>
     Task<int> CountManualAssociationsAsync(CancellationToken cancellationToken);
 

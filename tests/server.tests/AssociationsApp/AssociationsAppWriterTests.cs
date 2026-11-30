@@ -191,6 +191,58 @@ public class AssociationsAppWriterTests
     }
 
     [Fact]
+    public async Task First_write_asks_when_the_target_already_holds_this_cycle()
+    {
+        // This app has no record of a write (another environment wrote, the
+        // app database was restored, or a record was lost), but the target
+        // says it is on this cycle's year, so its associations are this
+        // cycle's work.
+        var harness = await Harness.CreateAsync();
+        harness.Store.CurrentFiscalYear = 2026;
+        harness.Store.ManualAssociationCount = 500;
+
+        var act = () => harness.WriteAsync(discard: false);
+
+        (await act.Should().ThrowAsync<ManualAssociationsConfirmationRequiredException>()).Which.Count.Should().Be(500);
+        harness.Store.Calls.Should().Equal("count");
+
+        var write = await harness.WriteAsync(discard: true);
+        write.ManualAssociationsDiscarded.Should().Be(500);
+    }
+
+    [Fact]
+    public async Task Once_the_load_is_done_the_write_cannot_be_cancelled()
+    {
+        // An abandoned request must not stop the swap part way, where nobody
+        // would know whether donbot committed.
+        var harness = await Harness.CreateAsync();
+        using var cancellation = new CancellationTokenSource();
+
+        await harness.Writer.WriteAsync(harness.Run, User, AssociationsAppWriteKind.Confirm, false, cancellation.Token);
+
+        harness.Store.LoadToken!.Value.CanBeCanceled.Should().BeTrue();
+        harness.Store.SwapToken!.Value.CanBeCanceled.Should().BeFalse();
+        harness.Store.DropToken!.Value.CanBeCanceled.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Source_totals_are_recorded_next_to_the_written_ones()
+    {
+        var harness = await Harness.CreateAsync();
+        harness.Source.Expenses.Rows[1]["Expenses"] = 10.005m;
+        harness.Source.Expenses.Rows[1]["FTE"] = 0.00004m;
+
+        var write = await harness.WriteAsync();
+
+        write.SourceExpenseTotal.Should().Be(110.505m);
+        write.ExpenseTotal.Should().Be(110.51m);
+        write.SourceExpenseFteTotal.Should().Be(0.25004m);
+        write.ExpenseFteTotal.Should().Be(0.25m);
+        write.SourceAssociationTotal.Should().Be(100.5m);
+        write.SourceAssociationFteTotal.Should().Be(0.25m);
+    }
+
+    [Fact]
     public async Task A_failed_first_write_does_not_start_the_confirmation_rule()
     {
         var harness = await Harness.CreateAsync();

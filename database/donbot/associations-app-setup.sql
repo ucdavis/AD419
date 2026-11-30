@@ -55,25 +55,29 @@ DROP TABLE [<db>].dbo.Load_Probe;
 GO
 
 ------------------------------------------------------------------------------
--- 3) Load probe. The app copies rows to donbot with a plain INSERT through
---    the linked server, outside any transaction.
---    PASS: completes with no MSDTC error. Report the elapsed time printed for
---    the INSERT. The real load is roughly the row count of data.ExpenseSummary
---    plus data.StagedAssociations, so scale the 5000 row time by that.
+-- 3) Load probe. The app sends rows to donbot as INSERT ... VALUES statements
+--    of up to 1000 rows each, run whole on donbot with EXEC (...) AT, outside
+--    any transaction. (A four part name INSERT through the linked server
+--    would go row by row, so the app does not use one.)
+--    PASS: completes and prints an elapsed time. The real load is one such
+--    statement per 1000 rows of data.ExpenseSummary plus
+--    data.StagedAssociations, so scale the printed time by that. The whole
+--    write has to finish well inside the 230 second App Service limit.
 ------------------------------------------------------------------------------
-SELECT TOP (5000)
-    ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS Id,
-    CAST(NEWID() AS varchar(50)) AS Filler
-INTO #probe
-FROM sys.all_objects a CROSS JOIN sys.all_objects b;
+DECLARE @values nvarchar(max) = STUFF((
+    SELECT TOP (1000)
+        N',(' + CAST(ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS nvarchar(10))
+        + N', N''' + CAST(NEWID() AS nvarchar(50)) + N''')'
+    FROM sys.all_objects a CROSS JOIN sys.all_objects b
+    FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 1, N'');
+DECLARE @insert nvarchar(max) =
+    N'INSERT INTO [<db>].dbo.Load_Probe (Id, Filler) VALUES ' + @values + N';';
 
 EXEC ('CREATE TABLE [<db>].dbo.Load_Probe (Id int, Filler varchar(50));') AT [CAES-DONBOT];
 
-SET STATISTICS TIME ON;
-INSERT INTO [CAES-DONBOT].[<db>].dbo.Load_Probe (Id, Filler)
-SELECT Id, Filler FROM #probe;
-SET STATISTICS TIME OFF;
+DECLARE @started datetime2 = SYSDATETIME();
+EXEC (@insert) AT [CAES-DONBOT];
+PRINT CONCAT('1000 rows loaded in ', DATEDIFF(MILLISECOND, @started, SYSDATETIME()), ' ms');
 
 EXEC ('DROP TABLE [<db>].dbo.Load_Probe;') AT [CAES-DONBOT];
-DROP TABLE #probe;
 GO

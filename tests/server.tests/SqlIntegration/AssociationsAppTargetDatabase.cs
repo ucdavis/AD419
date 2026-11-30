@@ -12,7 +12,13 @@ namespace Server.Tests.SqlIntegration;
 /// </summary>
 internal static partial class AssociationsAppTargetDatabase
 {
-    public static async Task<AssociationsAppOptions> CreateAsync(SqlServerDataDbFixture fixture)
+    // A linked server on the test container that points back at itself. The
+    // store then runs every batch through EXEC (...) AT, as it does against
+    // donbot. Nothing in the write uses a distributed transaction, which a
+    // loopback linked server could not take part in.
+    public const string LoopbackLinkedServer = "AD419_LOOPBACK";
+
+    public static async Task<AssociationsAppOptions> CreateAsync(SqlServerDataDbFixture fixture, bool linked = false)
     {
         var database = $"AssociationsApp_{Guid.NewGuid():N}";
         var master = new SqlConnectionStringBuilder(fixture.ConnectionString) { InitialCatalog = "master" };
@@ -43,8 +49,30 @@ internal static partial class AssociationsAppTargetDatabase
         {
             ConnectionString = master.ConnectionString,
             Database = database,
-            LinkedServer = null,
+            LinkedServer = linked ? await EnsureLoopbackAsync(master) : null,
         };
+    }
+
+    private static async Task<string> EnsureLoopbackAsync(SqlConnectionStringBuilder master)
+    {
+        await using var connection = new SqlConnection(master.ConnectionString);
+        await connection.OpenAsync();
+        // The app lock makes this safe when several tests ask at once.
+        await connection.ExecuteAsync(
+            $"""
+            EXEC sp_getapplock @Resource = N'{LoopbackLinkedServer}', @LockMode = N'Exclusive', @LockOwner = N'Session';
+            IF NOT EXISTS (SELECT 1 FROM sys.servers WHERE [name] = N'{LoopbackLinkedServer}')
+            BEGIN
+                EXEC sp_addlinkedserver @server = N'{LoopbackLinkedServer}', @srvproduct = N'', @provider = N'MSOLEDBSQL',
+                    @datasrc = N'localhost', @provstr = N'Encrypt=no;TrustServerCertificate=yes;';
+                EXEC sp_serveroption N'{LoopbackLinkedServer}', N'rpc out', N'true';
+                EXEC sp_addlinkedsrvlogin @rmtsrvname = N'{LoopbackLinkedServer}', @useself = N'false', @locallogin = NULL,
+                    @rmtuser = @user, @rmtpassword = @password;
+            END;
+            EXEC sp_releaseapplock @Resource = N'{LoopbackLinkedServer}', @LockOwner = N'Session';
+            """,
+            new { user = master.UserID, password = master.Password });
+        return LoopbackLinkedServer;
     }
 
     public static SqlConnection Open(AssociationsAppOptions options) =>
