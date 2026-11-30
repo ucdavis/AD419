@@ -22,7 +22,11 @@ public sealed record WorkflowStageDto(
     string? CompletedByName,
     string? CompletedByEmail);
 
-public sealed record UpdateWorkflowStageRequest(string? Status)
+/// <param name="DiscardManualAssociations">
+/// Only read when completing Auto-Associations: says the write to the
+/// Associations app may discard manual associations made there.
+/// </param>
+public sealed record UpdateWorkflowStageRequest(string? Status, bool DiscardManualAssociations = false)
 {
     public bool IsValidStatus() =>
         Status is WorkflowStageStatus.InProgress or WorkflowStageStatus.Complete;

@@ -136,6 +136,11 @@ export function createWorkflowSnapshot(
 export const testServer = setupServer(
   http.get('/api/workflow/snapshot', () =>
     HttpResponse.json(createWorkflowSnapshot())
+  ),
+  // The Auto-Associations and Manual Associations stages read this on load.
+  // By default nothing has been written to the Associations app yet.
+  http.get('/api/associationsapp/status', () =>
+    HttpResponse.json({ lastWrite: null, manualAssociationCount: 0 })
   )
 );
 

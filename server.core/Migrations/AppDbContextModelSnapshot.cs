@@ -23,6 +23,91 @@ namespace server.core.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("Server.Core.Domain.AssociationsAppWrite", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("AssociationFteTotal")
+                        .HasPrecision(19, 6)
+                        .HasColumnType("decimal(19,6)");
+
+                    b.Property<int>("AssociationRows")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("AssociationTotal")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)");
+
+                    b.Property<string>("ByEmail")
+                        .HasMaxLength(320)
+                        .HasColumnType("nvarchar(320)");
+
+                    b.Property<Guid?>("ByEntraId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ByName")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<decimal>("ExpenseFteTotal")
+                        .HasPrecision(19, 6)
+                        .HasColumnType("decimal(19,6)");
+
+                    b.Property<int>("ExpenseRows")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("ExpenseTotal")
+                        .HasPrecision(19, 4)
+                        .HasColumnType("decimal(19,4)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<int>("ManualAssociationsDiscarded")
+                        .HasColumnType("int");
+
+                    b.Property<int>("OrgRFinancialDepartmentRows")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ProjXOrgRRows")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ProjectRows")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<bool>("Succeeded")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Truncations")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<int>("WorkflowRunId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkflowRunId", "Succeeded");
+
+                    b.ToTable("AssociationsAppWrite", "app");
+                });
+
             modelBuilder.Entity("Server.Core.Domain.ImportLog", b =>
                 {
                     b.Property<int>("Id")
@@ -366,6 +451,17 @@ namespace server.core.Migrations
                         .IsUnique();
 
                     b.ToTable("WorkflowStageState", "app");
+                });
+
+            modelBuilder.Entity("Server.Core.Domain.AssociationsAppWrite", b =>
+                {
+                    b.HasOne("Server.Core.Domain.WorkflowRun", "WorkflowRun")
+                        .WithMany()
+                        .HasForeignKey("WorkflowRunId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("WorkflowRun");
                 });
 
             modelBuilder.Entity("Server.Core.Domain.ImportRunStage", b =>

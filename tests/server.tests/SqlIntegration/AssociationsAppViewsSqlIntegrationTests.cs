@@ -1,0 +1,289 @@
+using Dapper;
+using FluentAssertions;
+using Microsoft.Data.SqlClient;
+
+namespace Server.Tests.SqlIntegration;
+
+[Trait("Category", "SqlIntegration")]
+[Collection(SqlIntegrationCollection.Name)]
+public sealed class AssociationsAppViewsSqlIntegrationTests(SqlServerDataDbFixture fixture)
+{
+    [Fact]
+    public async Task Projects_view_returns_one_row_per_accession()
+    {
+        await using var connection = await OpenClearedAsync();
+        await InsertProjectAsync(connection, "1000001", "CA-D-ABC-1001-CG", aeProject: "AE-A", director: "Doe, Jane");
+        await InsertProjectAsync(connection, "1000001", "CA-D-ABC-1001-CG", aeProject: "AE-B", director: "Doe, Jane");
+
+        var rows = (await connection.QueryAsync("SELECT * FROM [data].[v_AssociationsAppProjects]")).ToList();
+
+        rows.Should().HaveCount(1);
+        var row = rows[0];
+        ((string)row.Accession).Should().Be("1000001");
+        ((string)row.Project).Should().Be("CA-D-ABC-1001-CG");
+        ((long)row.idProject).Should().Be(1);
+        ((bool)row.isValid).Should().BeTrue();
+        ((bool)row.IsInterdepartmental).Should().BeFalse();
+        ((string)row.StatusCd).Should().Be("A");
+        ((string)row.inv1).Should().Be("Doe, Jane");
+        ((string)row.inv2).Should().BeEmpty();
+        ((string)row.Inv3).Should().BeEmpty();
+        ((bool)row.Is204).Should().BeTrue();
+        ((string)row.Title).Should().Be("Title 1000001");
+        ((DateTime)row.BeginDate).Should().Be(new DateTime(2024, 1, 1));
+        ((DateTime)row.TermDate).Should().Be(new DateTime(2027, 12, 31));
+    }
+
+    [Fact]
+    public async Task Projects_view_ranks_idProject_by_accession()
+    {
+        await using var connection = await OpenClearedAsync();
+        await InsertProjectAsync(connection, "1000002", "CA-D-ABC-1002-H", sfn: "201");
+        await InsertProjectAsync(connection, "1000001", "CA-D-ABC-1001-H", sfn: "201");
+
+        var rows = (await connection.QueryAsync<(string Accession, long IdProject)>(
+            "SELECT [Accession], [idProject] FROM [data].[v_AssociationsAppProjects]")).ToList();
+
+        rows.Should().BeEquivalentTo(new[] { ("1000001", 1L), ("1000002", 2L) });
+    }
+
+    [Fact]
+    public async Task Projects_and_ProjXOrgR_views_leave_out_excluded_projects()
+    {
+        await using var connection = await OpenClearedAsync();
+        await SeedOrgRAsync(connection);
+        await InsertProjectAsync(connection, "1000001", "CA-D-ABC-1001-CG");
+        await InsertProjectAsync(connection, "1000009", "CA-D-ABC-1009-CG");
+        await connection.ExecuteAsync(
+            "INSERT INTO [data].[AutoAssociationExcludedProjects] ([AccessionNumber], [NifaProjectNumber], [Total]) VALUES ('1000009', 'CA-D-ABC-1009-CG', 80)");
+
+        var projects = (await connection.QueryAsync<string>("SELECT [Accession] FROM [data].[v_AssociationsAppProjects]")).ToList();
+        var projXOrgR = (await connection.QueryAsync<string>("SELECT [Accession] FROM [data].[v_AssociationsAppProjXOrgR]")).ToList();
+
+        projects.Should().Equal("1000001");
+        projXOrgR.Should().Equal("1000001");
+    }
+
+    [Fact]
+    public async Task ProjXOrgR_view_returns_distinct_pairs()
+    {
+        await using var connection = await OpenClearedAsync();
+        await SeedOrgRAsync(connection);
+        await InsertProjectAsync(connection, "1000003", "CA-D-ABC-1003-H", sfn: "201", employeeId: "10000001");
+        // Same OrgR as the default row: still one pair.
+        await connection.ExecuteAsync(
+            "INSERT INTO [data].[OrgRPiAppointments] ([UcpEmployeeId], [OrgR], [PiName]) VALUES ('10000001', 'AAAA', 'Doe')");
+
+        var one = (await connection.QueryAsync<(string Accession, string OrgR)>(
+            "SELECT [Accession], [OrgR] FROM [data].[v_AssociationsAppProjXOrgR]")).ToList();
+        one.Should().BeEquivalentTo(new[] { ("1000003", "AAAA") });
+
+        await connection.ExecuteAsync(
+            "INSERT INTO [data].[OrgRPiAppointments] ([UcpEmployeeId], [OrgR], [PiName]) VALUES ('10000001', 'BBBB', 'Doe')");
+
+        var two = (await connection.QueryAsync<(string Accession, string OrgR)>(
+            "SELECT [Accession], [OrgR] FROM [data].[v_AssociationsAppProjXOrgR]")).ToList();
+        two.Should().BeEquivalentTo(new[] { ("1000003", "AAAA"), ("1000003", "BBBB") });
+    }
+
+    [Fact]
+    public async Task Expenses_view_keeps_rows_with_no_lookup_match()
+    {
+        await using var connection = await OpenClearedAsync();
+        await SeedOrgRAsync(connection);
+        var expenseId = await InsertExpenseAsync(connection, project: "NOPE", activity: "ZZ", financialDepartment: "XX", jobCode: "9999");
+
+        var row = await connection.QuerySingleAsync("SELECT * FROM [data].[v_AssociationsAppExpenses]");
+
+        ((int)row.ExpenseID).Should().Be(expenseId);
+        ((string)row.Project_Description).Should().BeEmpty();
+        ((string)row.Activity_Description).Should().BeEmpty();
+        ((string)row.Financial_Department_Description).Should().BeEmpty();
+        ((string)row.Title_Code_Name).Should().BeEmpty();
+        ((string)row.PI_Name).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Expenses_view_maps_columns_and_descriptions()
+    {
+        await using var connection = await OpenClearedAsync();
+        await SeedOrgRAsync(connection);
+        await InsertProjectAsync(connection, "1000001", "CA-D-ABC-1001-CG", aeProject: "AE-A", piNames: "Roe, Rick");
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[ChartSegments] ([SegmentName], [Code], [Description]) VALUES
+                ('Project', 'AE-A', 'Project A'), ('Activity', '000000', 'Default activity'), ('FinancialDepartment', 'ABC001', 'Dept one');
+            INSERT INTO [data].[Titles] ([TitleCode], [StaffTypeCode], [Name]) VALUES ('1234', NULL, 'Professor');
+            """);
+        var expenseId = await InsertExpenseAsync(connection, project: "AE-A", activity: "000000", financialDepartment: "ABC001", jobCode: "1234");
+
+        var row = await connection.QuerySingleAsync("SELECT * FROM [data].[v_AssociationsAppExpenses]");
+
+        ((int)row.ExpenseID).Should().Be(expenseId);
+        ((string)row.DataSource).Should().Be("UCPath");
+        ((string)row.OrgR).Should().Be("AAAA");
+        ((string)row.Entity).Should().Be("3110");
+        ((string)row.Project).Should().Be("AE-A");
+        ((string)row.Project_Description).Should().Be("Project A");
+        ((string)row.Activity_Description).Should().Be("Default activity");
+        ((string)row.Financial_Department).Should().Be("ABC001");
+        ((string)row.Financial_Department_Description).Should().Be("Dept one");
+        ((string)row.PI_Name).Should().Be("Roe, Rick");
+        ((string)row.Fund).Should().Be("13U02");
+        ((string)row.EID).Should().Be("10000009");
+        ((string)row.Employee_Name).Should().Be("Worker, Wendy");
+        ((string)row.TitleCd).Should().Be("1234");
+        ((string)row.Title_Code_Name).Should().Be("Professor");
+        ((string)row.Exp_SFN).Should().Be("220");
+        ((string)row.FTE_SFN).Should().Be("241");
+        ((decimal)row.Expenses).Should().Be(100.5m);
+        ((decimal)row.FTE).Should().Be(0.25m);
+    }
+
+    [Fact]
+    public async Task Expenses_view_sets_flags()
+    {
+        await using var connection = await OpenClearedAsync();
+        await SeedOrgRAsync(connection);
+        await InsertProjectAsync(connection, "1000001", "CA-D-ABC-1001-CG", aeProject: "AE-A");
+        await InsertProjectAsync(connection, "1000009", "CA-D-ABC-1009-CG", aeProject: "AE-S");
+        await connection.ExecuteAsync(
+            "INSERT INTO [data].[AutoAssociationExcludedProjects] ([AccessionNumber], [NifaProjectNumber], [Total]) VALUES ('1000009', 'CA-D-ABC-1009-CG', 80)");
+        var associated = await InsertExpenseAsync(connection, project: "AE-A");
+        var onExcluded = await InsertExpenseAsync(connection, project: "AE-S");
+        var other = await InsertExpenseAsync(connection, project: "AE-X");
+        await InsertAssociationAsync(connection, associated, "1000001");
+
+        var flags = (await connection.QueryAsync<(int ExpenseID, int IsAssociated, int IsAssociable)>(
+            "SELECT [ExpenseID], CAST([isAssociated] AS INT), CAST([isAssociable] AS INT) FROM [data].[v_AssociationsAppExpenses]")).ToList();
+
+        flags.Should().BeEquivalentTo(new[] { (associated, 1, 0), (onExcluded, 0, 0), (other, 0, 1) });
+    }
+
+    [Fact]
+    public async Task Expenses_view_row_count_equals_expense_summary()
+    {
+        await using var connection = await OpenClearedAsync();
+        await SeedOrgRAsync(connection);
+        // Two project rows share the AE project: the PI join must not fan out.
+        await InsertProjectAsync(connection, "1000001", "CA-D-ABC-1001-CG", aeProject: "AE-A", piNames: "A");
+        await InsertProjectAsync(connection, "1000002", "CA-D-ABC-1002-CG", aeProject: "AE-A", piNames: "B");
+        var expense = await InsertExpenseAsync(connection, project: "AE-A");
+        await InsertExpenseAsync(connection, project: "AE-A");
+        await InsertAssociationAsync(connection, expense, "1000001");
+        await InsertAssociationAsync(connection, expense, "1000002");
+
+        var count = await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM [data].[v_AssociationsAppExpenses]");
+
+        count.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Associations_view_row_count_equals_staged_associations()
+    {
+        await using var connection = await OpenClearedAsync();
+        await SeedOrgRAsync(connection);
+        var expense = await InsertExpenseAsync(connection, project: "AE-A");
+        await InsertAssociationAsync(connection, expense, "1000001");
+        await InsertAssociationAsync(connection, expense, "1000002");
+
+        var rows = (await connection.QueryAsync<(int ExpenseID, string OrgR, string Accession, decimal Expenses, decimal FTE)>(
+            "SELECT [ExpenseID], [OrgR], [Accession], [Expenses], [FTE] FROM [data].[v_AssociationsAppAssociations]")).ToList();
+
+        rows.Should().BeEquivalentTo(new[]
+        {
+            (expense, "AAAA", "1000001", 50m, 0.1m),
+            (expense, "AAAA", "1000002", 50m, 0.1m),
+        });
+    }
+
+    [Fact]
+    public async Task OrgRFinancialDepartments_view_skips_unmapped()
+    {
+        await using var connection = await OpenClearedAsync();
+        await SeedOrgRAsync(connection);
+        await connection.ExecuteAsync(
+            "INSERT INTO [data].[OrgRFinancialDepartments] ([FinancialDepartment], [OrgR]) VALUES ('ABC001', 'AAAA'), ('ABC002', NULL)");
+
+        var row = await connection.QuerySingleAsync("SELECT * FROM [data].[v_AssociationsAppOrgRFinancialDepartments]");
+
+        ((int)row.Entity).Should().Be(3110);
+        ((string)row.Org).Should().BeEmpty();
+        ((string)row.Org1).Should().BeEmpty();
+        ((string)row.OrgR).Should().Be("AAAA");
+        ((string)row.AEFinancialdepartment).Should().Be("ABC001");
+    }
+
+    private async Task<SqlConnection> OpenClearedAsync()
+    {
+        await fixture.ClearDataTablesAsync();
+        var connection = new SqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        return connection;
+    }
+
+    private static Task SeedOrgRAsync(SqlConnection connection) =>
+        connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[OrgRs] ([Code]) VALUES ('AAAA'), ('BBBB');
+            INSERT INTO [data].[OrgRNifaDepartments] ([NifaDepartment], [OrgR]) VALUES ('ABC', 'AAAA');
+            """);
+
+    private static Task InsertProjectAsync(
+        SqlConnection connection,
+        string accession,
+        string nifaProjectNumber,
+        string? aeProject = null,
+        string sfn = "204",
+        string director = "Doe, Jane",
+        string? employeeId = null,
+        string? piNames = null) =>
+        connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[Projects]
+                ([AccessionNumber], [NifaProjectNumber], [Title], [ProjectStartDate], [ProjectEndDate],
+                 [ProjectDirector], [UcpEmployeeId], [Is204], [Sfn], [AEProjectNumber], [PrincipalInvestigatorNames])
+            VALUES
+                (@accession, @nifaProjectNumber, @title, '2024-01-01', '2027-12-31',
+                 @director, @employeeId, @is204, @sfn, @aeProject, @piNames)
+            """,
+            new
+            {
+                accession,
+                nifaProjectNumber,
+                title = $"Title {accession}",
+                director,
+                employeeId,
+                is204 = sfn == "204",
+                sfn,
+                aeProject,
+                piNames,
+            });
+
+    private static Task<int> InsertExpenseAsync(
+        SqlConnection connection,
+        string? project,
+        string? activity = "000000",
+        string? financialDepartment = "ABC001",
+        string? jobCode = "1234") =>
+        connection.ExecuteScalarAsync<int>(
+            """
+            INSERT INTO [data].[ExpenseSummary]
+                ([Source], [OrgR], [Entity], [Project], [Activity], [Fund], [FinancialDepartment],
+                 [EmployeeId], [EmployeeName], [JobCode], [ExpenseSfn], [FteSfn], [Expenses], [Fte])
+            OUTPUT INSERTED.[ExpenseId]
+            VALUES
+                ('UCPath', 'AAAA', '3110', @project, @activity, '13U02', @financialDepartment,
+                 '10000009', 'Worker, Wendy', @jobCode, '220', '241', 100.5, 0.25)
+            """,
+            new { project, activity, financialDepartment, jobCode });
+
+    private static Task InsertAssociationAsync(SqlConnection connection, int expenseId, string accession) =>
+        connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[StagedAssociations]
+                ([ExpenseId], [Rule], [OrgR], [AeProject], [AccessionNumber], [ExpenseSfn], [Expenses], [Fte], [FteSfn])
+            VALUES (@expenseId, '220', 'AAAA', NULL, @accession, '220', 50, 0.1, '241')
+            """,
+            new { expenseId, accession });
+}

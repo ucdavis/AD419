@@ -1246,7 +1246,10 @@ describe('AD419 workflow routes', () => {
       }),
       http.put('/api/workflow/stages/:stageId', async ({ params, request }) => {
         expect(params.stageId).toBe('auto-associations');
-        expect(await request.json()).toEqual({ status: 'Complete' });
+        expect(await request.json()).toEqual({
+          discardManualAssociations: false,
+          status: 'Complete',
+        });
         updateRequests += 1;
 
         return HttpResponse.json(
@@ -1278,6 +1281,10 @@ describe('AD419 workflow routes', () => {
           fiscalYear: 'FY25',
         })
       ),
+      // Nothing has been written to the Associations app yet.
+      http.get('/api/associationsapp/status', () =>
+        HttpResponse.json({ lastWrite: null, manualAssociationCount: 0 })
+      ),
       // 201 is the first tab, so its report loads with the stage.
       http.get('/api/autoassociations/rule-20x', () =>
         HttpResponse.json({
@@ -1301,7 +1308,7 @@ describe('AD419 workflow routes', () => {
 
       await user.click(
         await screen.findByRole('button', {
-          name: /continue to manual associations/i,
+          name: /confirm and write to associations app/i,
         })
       );
 

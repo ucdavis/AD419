@@ -8,6 +8,7 @@ import { AutoAssociationsStage } from '@/components/autoAssociations/AutoAssocia
 import { DataClassificationStage } from '@/components/dataClassification/DataClassificationStage.tsx';
 import { DataImportStage } from '@/components/dataImport/DataImportStage.tsx';
 import { ExpenseReviewStage } from '@/components/expenseReview/ExpenseReviewStage.tsx';
+import { ManualAssociationsStage } from '@/components/manualAssociations/ManualAssociationsStage.tsx';
 import { parseExpenseReviewSearch } from '@/components/expenseReview/expenseReviewSearch.ts';
 import { OrgRReviewStage } from '@/components/orgrReview/OrgRReviewStage.tsx';
 import { ProjectIdentificationStage } from '@/components/ProjectIdentificationStage.tsx';
@@ -29,8 +30,6 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from '@tanstack/react-query';
-
-const MANUAL_ASSOCIATIONS_URL = 'https://ad419-next.caes.ucdavis.edu/';
 
 export const Route = createFileRoute('/(authenticated)/workflow/$stageId')({
   validateSearch: parseExpenseReviewSearch,
@@ -125,6 +124,8 @@ function WorkflowStageRoute() {
           <OrgRReviewStage status={stage.status} />
         ) : workflowStageId === 'auto-associations' ? (
           <AutoAssociationsStage status={stage.status} />
+        ) : workflowStageId === 'manual-associations' ? (
+          <ManualAssociationsStage snapshot={snapshot} />
         ) : (
           <PlaceholderWorkflowStage
             snapshot={snapshot}
@@ -149,7 +150,6 @@ function PlaceholderWorkflowStage({
   const nextStage = snapshot.stages.find(
     (candidate) => candidate.number === (stage?.number ?? 0) + 1
   );
-  const isManualAssociations = stageId === 'manual-associations';
   const continueMutation = useMutation({
     mutationFn: () => updateWorkflowStageStatus(stageId, 'Complete'),
     onSuccess: (updatedSnapshot) => {
@@ -179,22 +179,9 @@ function PlaceholderWorkflowStage({
           </button>
         )
       }
-      title={isManualAssociations ? 'Manual Associations' : 'Coming soon'}
+      title="Coming soon"
     >
-      {isManualAssociations ? (
-        <p>
-          <a
-            className="link link-primary font-semibold"
-            href={MANUAL_ASSOCIATIONS_URL}
-            rel="noreferrer"
-            target="_blank"
-          >
-            Open AD419 Next
-          </a>
-        </p>
-      ) : (
-        <p>This step is coming soon.</p>
-      )}
+      <p>This step is coming soon.</p>
       {continueMutation.isError ? (
         <div className="alert alert-error mt-4" role="alert">
           <span>

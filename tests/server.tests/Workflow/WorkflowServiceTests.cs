@@ -1,8 +1,10 @@
 using System.Security.Claims;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Server.AssociationsApp;
 using Server.Core.Domain;
 using Server.Models;
+using Server.Tests.AssociationsApp;
 using Server.Tests.AutoAssociations;
 using Server.Tests.OrgRReview;
 using Server.Workflow;
@@ -24,7 +26,7 @@ public class WorkflowServiceTests
     {
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
 
         var snapshot = await service.GetSnapshotAsync(User, CancellationToken.None);
 
@@ -83,7 +85,7 @@ public class WorkflowServiceTests
         db.WorkflowRuns.Add(run);
         await db.SaveChangesAsync();
         var projectIdentificationStateId = run.StageStates.Single().Id;
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
 
         var snapshot = await service.GetSnapshotAsync(User, CancellationToken.None);
 
@@ -113,7 +115,7 @@ public class WorkflowServiceTests
     {
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await service.GetSnapshotAsync(User, CancellationToken.None);
 
         var blocked = await service.SetStageStatusAsync(
@@ -143,7 +145,7 @@ public class WorkflowServiceTests
     {
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
 
         await CompleteStageAsync(service, WorkflowStageIds.ProjectIdentification);
         await CompleteStageAsync(service, WorkflowStageIds.DataImport);
@@ -188,7 +190,7 @@ public class WorkflowServiceTests
     {
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await service.SetStageStatusAsync(
             WorkflowStageIds.ProjectIdentification,
             WorkflowStageStatus.Complete,
@@ -243,7 +245,7 @@ public class WorkflowServiceTests
         });
         dataDb.ClassificationCandidates.Add(new ClassificationCandidate { SegmentType = SegmentType.Fund, Code = "70575" });
         await dataDb.SaveChangesAsync();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
 
         await service.SetStageStatusAsync(
             WorkflowStageIds.ProjectIdentification,
@@ -282,7 +284,7 @@ public class WorkflowServiceTests
         });
         dataDb.ClassificationCandidates.Add(new ClassificationCandidate { SegmentType = SegmentType.FinancialDepartment, Code = "d1" });
         await dataDb.SaveChangesAsync();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
 
         await service.SetStageStatusAsync(WorkflowStageIds.ProjectIdentification, WorkflowStageStatus.Complete, User, CancellationToken.None);
         await service.SetStageStatusAsync(WorkflowStageIds.DataImport, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -309,7 +311,7 @@ public class WorkflowServiceTests
             SegmentType = SegmentType.Fund,
         });
         await dataDb.SaveChangesAsync();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
 
         await service.SetStageStatusAsync(WorkflowStageIds.ProjectIdentification, WorkflowStageStatus.Complete, User, CancellationToken.None);
         await service.SetStageStatusAsync(WorkflowStageIds.DataImport, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -330,7 +332,7 @@ public class WorkflowServiceTests
     {
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await service.GetSnapshotAsync(User, CancellationToken.None);
         var startedAt = DateTimeOffset.Parse("2026-06-01T12:00:00Z");
         var completedAt = DateTimeOffset.Parse("2026-06-02T12:00:00Z");
@@ -392,7 +394,7 @@ public class WorkflowServiceTests
     {
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await service.SetStageStatusAsync(
             WorkflowStageIds.ProjectIdentification,
             WorkflowStageStatus.Complete,
@@ -440,7 +442,7 @@ public class WorkflowServiceTests
     {
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
 
         var snapshot = await service.GetSnapshotAsync(User, CancellationToken.None);
 
@@ -458,7 +460,7 @@ public class WorkflowServiceTests
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
         var seeder = new FakeOrgRReviewSeeder();
-        var service = new WorkflowService(db, dataDb, seeder, new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, seeder, new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await CompleteThrough(service, WorkflowStageIds.DataClassification);
 
         await service.SetStageStatusAsync(WorkflowStageIds.ExpenseReview, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -474,7 +476,7 @@ public class WorkflowServiceTests
         dataDb.SegmentClassifications.Add(new SegmentClassification { SegmentType = SegmentType.FinancialDepartment, Code = "AARE001", IncludeInReport = true });
         dataDb.OrgRFinancialDepartments.Add(new OrgRFinancialDepartment { FinancialDepartment = "AARE001", OrgR = null });
         await dataDb.SaveChangesAsync();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await CompleteThrough(service, WorkflowStageIds.ExpenseReview);
 
         var result = await service.SetStageStatusAsync(WorkflowStageIds.OrgRReview, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -490,7 +492,7 @@ public class WorkflowServiceTests
         // No SegmentClassifications row, so this department is not in the cycle.
         dataDb.OrgRFinancialDepartments.Add(new OrgRFinancialDepartment { FinancialDepartment = "9OLD001", OrgR = null });
         await dataDb.SaveChangesAsync();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await CompleteThrough(service, WorkflowStageIds.ExpenseReview);
 
         var result = await service.SetStageStatusAsync(WorkflowStageIds.OrgRReview, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -507,7 +509,7 @@ public class WorkflowServiceTests
         dataDb.SegmentClassifications.Add(new SegmentClassification { SegmentType = SegmentType.FinancialDepartment, Code = "EXCL001", IncludeInReport = false });
         dataDb.OrgRFinancialDepartments.Add(new OrgRFinancialDepartment { FinancialDepartment = "EXCL001", OrgR = null });
         await dataDb.SaveChangesAsync();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await CompleteThrough(service, WorkflowStageIds.ExpenseReview);
 
         var result = await service.SetStageStatusAsync(WorkflowStageIds.OrgRReview, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -524,7 +526,7 @@ public class WorkflowServiceTests
         dataDb.OrgRFinancialDepartments.Add(new OrgRFinancialDepartment { FinancialDepartment = "AARE001", OrgR = "AARE" });
         dataDb.OrgRNifaDepartments.Add(new OrgRNifaDepartment { NifaDepartment = "ARE", OrgR = "AARE" });
         await dataDb.SaveChangesAsync();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await CompleteThrough(service, WorkflowStageIds.ExpenseReview);
 
         var result = await service.SetStageStatusAsync(WorkflowStageIds.OrgRReview, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -540,7 +542,7 @@ public class WorkflowServiceTests
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
         var builder = new FakeAutoAssociationBuilder();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder);
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder, new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await CompleteThrough(service, WorkflowStageIds.ExpenseReview);
 
         var result = await service.SetStageStatusAsync(WorkflowStageIds.OrgRReview, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -557,7 +559,7 @@ public class WorkflowServiceTests
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
         var builder = new FakeAutoAssociationBuilder { BuildFailure = new InvalidOperationException("boom") };
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder);
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder, new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await CompleteThrough(service, WorkflowStageIds.ExpenseReview);
 
         var act = () => service.SetStageStatusAsync(WorkflowStageIds.OrgRReview, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -578,7 +580,7 @@ public class WorkflowServiceTests
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
         var builder = new FakeAutoAssociationBuilder();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder);
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder, new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await CompleteThrough(service, WorkflowStageIds.OrgRReview);
         builder.Clears.Should().Be(0);
 
@@ -593,7 +595,7 @@ public class WorkflowServiceTests
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
         var builder = new FakeAutoAssociationBuilder();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder);
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder, new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await CompleteThrough(service, WorkflowStageIds.AutoAssociations);
 
         await service.SetStageStatusAsync(WorkflowStageIds.AutoAssociations, WorkflowStageStatus.InProgress, User, CancellationToken.None);
@@ -607,7 +609,7 @@ public class WorkflowServiceTests
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
         var builder = new FakeAutoAssociationBuilder();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder);
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder, new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await CompleteThrough(service, WorkflowStageIds.OrgRReview);
 
         await service.ResetFromStageAsync(WorkflowStageIds.OrgRReview, User, CancellationToken.None);
@@ -621,7 +623,7 @@ public class WorkflowServiceTests
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
         var builder = new FakeAutoAssociationBuilder { BuildExists = false };
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder);
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder, new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await CompleteThrough(service, WorkflowStageIds.OrgRReview);
 
         var result = await service.SetStageStatusAsync(WorkflowStageIds.AutoAssociations, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -635,7 +637,7 @@ public class WorkflowServiceTests
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
         var builder = new FakeAutoAssociationBuilder { BuildExists = true };
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder);
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder, new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await CompleteThrough(service, WorkflowStageIds.OrgRReview);
 
         var result = await service.SetStageStatusAsync(WorkflowStageIds.AutoAssociations, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -645,6 +647,91 @@ public class WorkflowServiceTests
     }
 
     // Completes every required stage from Project Identification through `lastStageId` in order.
+    [Fact]
+    public async Task Completing_auto_associations_writes_to_the_associations_app()
+    {
+        await using var db = TestDbContextFactory.CreateInMemory();
+        await using var dataDb = TestDbContextFactory.CreateDataInMemory();
+        var writer = new FakeAssociationsAppWriter();
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), writer);
+        await CompleteThrough(service, WorkflowStageIds.OrgRReview);
+        writer.Writes.Should().BeEmpty();
+
+        var result = await service.SetStageStatusAsync(WorkflowStageIds.AutoAssociations, WorkflowStageStatus.Complete, User, CancellationToken.None);
+
+        writer.Writes.Should().Equal((AssociationsAppWriteKind.Confirm, false));
+        result!.Stages.Single(stage => stage.Id == WorkflowStageIds.AutoAssociations).Status.Should().Be(WorkflowStageStatus.Complete);
+        result.Stages.Single(stage => stage.Id == WorkflowStageIds.ManualAssociations).Status.Should().Be(WorkflowStageStatus.InProgress);
+    }
+
+    [Fact]
+    public async Task Auto_associations_stays_open_when_the_write_fails()
+    {
+        await using var db = TestDbContextFactory.CreateInMemory();
+        await using var dataDb = TestDbContextFactory.CreateDataInMemory();
+        var writer = new FakeAssociationsAppWriter { Failure = new AssociationsAppWriteException("Row count mismatch for Associations: expected 10, found 9.") };
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), writer);
+        await CompleteThrough(service, WorkflowStageIds.OrgRReview);
+
+        var act = () => service.SetStageStatusAsync(WorkflowStageIds.AutoAssociations, WorkflowStageStatus.Complete, User, CancellationToken.None);
+
+        await act.Should().ThrowAsync<AssociationsAppWriteException>();
+        var states = await db.WorkflowStageStates.AsNoTracking().ToListAsync();
+        states.Single(s => s.StageId == WorkflowStageIds.AutoAssociations).Status.Should().Be(WorkflowStageStatus.InProgress);
+        states.Single(s => s.StageId == WorkflowStageIds.AutoAssociations).CompletedAt.Should().BeNull();
+        states.Single(s => s.StageId == WorkflowStageIds.ManualAssociations).Status.Should().Be(WorkflowStageStatus.NotStarted);
+    }
+
+    [Fact]
+    public async Task Auto_associations_write_is_skipped_when_no_build_exists()
+    {
+        await using var db = TestDbContextFactory.CreateInMemory();
+        await using var dataDb = TestDbContextFactory.CreateDataInMemory();
+        var writer = new FakeAssociationsAppWriter();
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder { BuildExists = false }, writer);
+        await CompleteThrough(service, WorkflowStageIds.OrgRReview);
+
+        var result = await service.SetStageStatusAsync(WorkflowStageIds.AutoAssociations, WorkflowStageStatus.Complete, User, CancellationToken.None);
+
+        result.Should().BeNull();
+        writer.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Discard_flag_is_passed_to_the_writer()
+    {
+        await using var db = TestDbContextFactory.CreateInMemory();
+        await using var dataDb = TestDbContextFactory.CreateDataInMemory();
+        var writer = new FakeAssociationsAppWriter();
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), writer);
+        await CompleteThrough(service, WorkflowStageIds.OrgRReview);
+
+        await service.SetStageStatusAsync(
+            WorkflowStageIds.AutoAssociations, WorkflowStageStatus.Complete, User, CancellationToken.None, discardManualAssociations: true);
+
+        writer.Writes.Should().Equal((AssociationsAppWriteKind.Confirm, true));
+    }
+
+    [Fact]
+    public async Task Only_completing_auto_associations_writes()
+    {
+        await using var db = TestDbContextFactory.CreateInMemory();
+        await using var dataDb = TestDbContextFactory.CreateDataInMemory();
+        var writer = new FakeAssociationsAppWriter();
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), writer);
+
+        await CompleteThrough(service, WorkflowStageIds.FinalReports);
+        writer.Writes.Should().HaveCount(1);
+
+        // Reopening the stage does not push anything.
+        await service.SetStageStatusAsync(WorkflowStageIds.AutoAssociations, WorkflowStageStatus.InProgress, User, CancellationToken.None);
+        writer.Writes.Should().HaveCount(1);
+
+        // Confirming it again does.
+        await service.SetStageStatusAsync(WorkflowStageIds.AutoAssociations, WorkflowStageStatus.Complete, User, CancellationToken.None);
+        writer.Writes.Should().HaveCount(2);
+    }
+
     private static async Task CompleteThrough(WorkflowService service, string lastStageId)
     {
         foreach (var stage in WorkflowStages.All.Where(stage => stage.IsRequired))

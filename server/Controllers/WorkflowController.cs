@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
+using Server.AssociationsApp;
 using Server.AutoAssociations;
+using Server.Models.AssociationsApp;
 using Server.Models.Workflow;
 using Server.Workflow;
 
@@ -37,9 +39,18 @@ public sealed class WorkflowController(IWorkflowService workflowService) : ApiCo
                 stageId,
                 request.Status,
                 User,
-                cancellationToken);
+                cancellationToken,
+                request.DiscardManualAssociations);
         }
         catch (AutoAssociationBuildException ex)
+        {
+            return Conflict(ex.Message);
+        }
+        catch (ManualAssociationsConfirmationRequiredException ex)
+        {
+            return Conflict(new ManualAssociationsConfirmationRequiredResponse(ex.Count));
+        }
+        catch (AssociationsAppWriteException ex)
         {
             return Conflict(ex.Message);
         }

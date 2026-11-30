@@ -111,6 +111,7 @@ Useful companion commands:
 
 - `npm run db:logs` to watch SQL Server startup logs
 - `npm run db:down` to stop the container when you're done
+- `npm run db:associations-app` to create `AssociationsAppDev`, a local stand-in for the Associations app database on CAES-DONBOT. Confirming the Auto-Associations stage writes to it in development. Needs `sqlcmd`. See `database/donbot/README.md`.
 
 ### Database schema and deployment
 

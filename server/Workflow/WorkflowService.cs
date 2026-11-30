@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Server.AssociationsApp;
 using Server.AutoAssociations;
 using Server.Authorization;
 using Server.Core.Data;
@@ -15,7 +16,8 @@ public sealed class WorkflowService(
     AppDbContext dbContext,
     DataDbContext dataDbContext,
     IOrgRReviewSeeder orgRReviewSeeder,
-    IAutoAssociationBuilder autoAssociationBuilder) : IWorkflowService
+    IAutoAssociationBuilder autoAssociationBuilder,
+    IAssociationsAppWriter associationsAppWriter) : IWorkflowService
 {
     public async Task<WorkflowRun> GetOrCreateCurrentRunAsync(
         ClaimsPrincipal user,
@@ -78,7 +80,8 @@ public sealed class WorkflowService(
         string stageId,
         string status,
         ClaimsPrincipal user,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool discardManualAssociations = false)
     {
         var definition = WorkflowStages.Find(stageId);
         if (definition is null || !definition.IsRequired || !IsValidTransitionStatus(status))
@@ -110,6 +113,20 @@ public sealed class WorkflowService(
             if (!await CanCompleteStageAsync(definition.Id, cancellationToken))
             {
                 return null;
+            }
+
+            if (definition.Id == WorkflowStageIds.AutoAssociations)
+            {
+                // Confirm and write are one action: the cycle's data goes to
+                // the Associations app (AD419 Next) here. A failing write
+                // throws before the stage state is saved, so the stage stays
+                // unconfirmed and Manual Associations stays locked.
+                await associationsAppWriter.WriteAsync(
+                    run,
+                    user,
+                    AssociationsAppWriteKind.Confirm,
+                    discardManualAssociations,
+                    cancellationToken);
             }
 
             CompleteStage(state, user, now);
@@ -335,8 +352,9 @@ public sealed class WorkflowService(
                     .AnyAsync(mapping => mapping.OrgR == null, cancellationToken);
                 return !unmappedDepartment && !unmappedNifa;
             case WorkflowStageIds.AutoAssociations:
-                // The review tabs and the write-back read the staging tables,
-                // which only exist after OrgR Review completion ran the build.
+                // The review tabs and the write to the Associations app read
+                // the staging tables, which only exist after OrgR Review
+                // completion ran the build.
                 return await autoAssociationBuilder.BuildExistsAsync(cancellationToken);
             default:
                 return true;
