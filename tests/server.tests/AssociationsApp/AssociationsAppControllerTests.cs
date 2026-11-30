@@ -9,6 +9,7 @@ using Server.Core.Data;
 using Server.Core.Domain;
 using Server.Models.AssociationsApp;
 using Server.Tests.AutoAssociations;
+using Server.Tests.JobCodeClassifications;
 using Server.Tests.OrgRReview;
 using Server.Workflow;
 
@@ -136,7 +137,7 @@ public class AssociationsAppControllerTests
             var db = TestDbContextFactory.CreateInMemory();
             var dataDb = TestDbContextFactory.CreateDataInMemory();
             var writer = new FakeAssociationsAppWriter();
-            var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), writer);
+            var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), writer);
             foreach (var stage in WorkflowStages.All.Where(stage => stage.IsRequired))
             {
                 await service.SetStageStatusAsync(stage.Id, WorkflowStageStatus.Complete, User, CancellationToken.None);
