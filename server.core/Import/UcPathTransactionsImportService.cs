@@ -31,6 +31,7 @@ public sealed class UcPathTransactionsImportService
         new("program", "Program"),
         new("project", "Project"),
         new("activity", "Activity"),
+        new("task", "Task"),
         new("erncd", "ErnCode"),
         new("ern_description", "ErnDescription"),
         new("employee_id", "EmployeeId"),
@@ -293,6 +294,11 @@ public sealed class UcPathTransactionsImportService
     // filter; UC_EARN_END_DT also exists but the 2025 notes say not to use it.
     // ACCOUNTING_PERIOD is limited to 1-13 like the 2025 process, which drops
     // the few source rows that carry a year (e.g. 2025) in that column.
+    // PRODUCT carries the PPM task (probed 2026-11-30: values like TASK01 and
+    // TTDFLT; blank or 000000 on rows with no PPM project). Purpose 40 is pulled
+    // because some research payroll is miscoded as 40 at the source; the purpose
+    // is corrected from the faculty portfolio after the pull, and rows that stay
+    // on 40 are excluded by the purpose classification.
     public static string BuildSalaryQuery(
         IReadOnlyList<string> projects204,
         IReadOnlyList<string> bcbsDepartments,
@@ -309,6 +315,7 @@ public sealed class UcPathTransactionsImportService
             NULLIF(TRIM(PROGRAM_CODE), '') AS program,
             NULLIF(TRIM(PROJECT_ID), '') AS project,
             NULLIF(TRIM(CHARTFIELD1), '') AS activity,
+            NULLIF(TRIM(PRODUCT), '') AS task,
             NULLIF(TRIM(ERNCD), '') AS erncd,
             NULLIF(TRIM(UC_EARNCD_DESCR), '') AS ern_description,
             NULLIF(TRIM(EMPLID), '') AS employee_id,
@@ -334,7 +341,7 @@ public sealed class UcPathTransactionsImportService
           AND ACCOUNTING_PERIOD BETWEEN 1 AND 13
           AND PAY_END_DT BETWEEN ? AND ?
           AND NULLIF(TRIM(POSITION_NBR), '') IS NOT NULL
-          AND (FUND_CODE = '13U02' OR CLASS_FLD IN ('44','45','78'){Source204Arm(projects204)}){BcbsFilter(projects204, bcbsDepartments)}
+          AND (FUND_CODE = '13U02' OR CLASS_FLD IN ('40','44','45','78'){Source204Arm(projects204)}){BcbsFilter(projects204, bcbsDepartments)}
         """;
 
     // Column names verified against the warehouse 2026-07-30. The fringe view has
@@ -355,6 +362,7 @@ public sealed class UcPathTransactionsImportService
             NULLIF(TRIM(PROGRAM_CODE), '') AS program,
             NULLIF(TRIM(PROJECT_ID), '') AS project,
             NULLIF(TRIM(CHARTFIELD1), '') AS activity,
+            NULLIF(TRIM(PRODUCT), '') AS task,
             'XXX' AS erncd,
             CAST(NULL AS VARCHAR2(120)) AS ern_description,
             NULLIF(TRIM(EMPLID), '') AS employee_id,
@@ -380,7 +388,7 @@ public sealed class UcPathTransactionsImportService
           AND ACCOUNTING_PERIOD BETWEEN 1 AND 13
           AND PAY_END_DT BETWEEN ? AND ?
           AND NULLIF(TRIM(POSITION_NBR), '') IS NOT NULL
-          AND (FUND_CODE = '13U02' OR CLASS_FLD IN ('44','45','78'){Source204Arm(projects204)}){BcbsFilter(projects204, bcbsDepartments)}
+          AND (FUND_CODE = '13U02' OR CLASS_FLD IN ('40','44','45','78'){Source204Arm(projects204)}){BcbsFilter(projects204, bcbsDepartments)}
         """;
 
     private static string Source204Arm(IReadOnlyList<string> projects204) =>

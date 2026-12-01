@@ -441,9 +441,21 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
         return table;
     }
 
-    private static DataTable UcPathTransactionRows(string id, string ernCode, object jobCode)
+    private static DataTable UcPathTransactionRows(
+        string id,
+        string ernCode,
+        object jobCode,
+        string purpose = "P1",
+        object? task = null,
+        string project = "PR204")
     {
-        var table = Table(
+        var table = UcPathTransactionTable();
+        AddUcPathTransactionRow(table, id, ernCode, jobCode, purpose, task, project);
+        return table;
+    }
+
+    private static DataTable UcPathTransactionTable() =>
+        Table(
             ("labor_transaction_id", typeof(string)),
             ("entity", typeof(string)),
             ("fund", typeof(string)),
@@ -454,6 +466,7 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             ("program", typeof(string)),
             ("project", typeof(string)),
             ("activity", typeof(string)),
+            ("task", typeof(string)),
             ("erncd", typeof(string)),
             ("ern_description", typeof(string)),
             ("employee_id", typeof(string)),
@@ -473,6 +486,15 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             ("emp_rcd", typeof(short)),
             ("eff_seq", typeof(short)));
 
+    private static void AddUcPathTransactionRow(
+        DataTable table,
+        string id,
+        string ernCode,
+        object jobCode,
+        string purpose = "P1",
+        object? task = null,
+        string project = "PR204")
+    {
         table.Rows.Add(
             id,
             "3310",
@@ -480,10 +502,11 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             "D1",
             "D1",
             "A1",
-            "P1",
+            purpose,
             DBNull.Value,
-            "PR204",
+            project,
             "AC1",
+            task ?? DBNull.Value,
             ernCode,
             "Regular",
             "20000001",
@@ -502,7 +525,6 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             "4",
             (short)0,
             (short)0);
-        return table;
     }
 
     private static DataTable EmployeeNameRows()
