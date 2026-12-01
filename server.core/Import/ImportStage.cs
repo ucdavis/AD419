@@ -22,6 +22,7 @@ public static class ImportStageNames
 {
     public const string ChartSegmentsPrefix = "ChartSegments: ";
     public const string BuildProjects = "Build projects";
+    public const string FacultyPortfolio = "Faculty dept portfolio";
     public const string AeTransactions = "AE transactions";
     public const string UcPathTransactions = "UCPath transactions";
     public const string SeedSegmentClassifications = "Seed segment classifications";
@@ -38,6 +39,7 @@ public static class ImportStageNames
         ChartSegmentsPrefix + "Project",
         ChartSegmentsPrefix + "Activity",
         BuildProjects,
+        FacultyPortfolio,
         AeTransactions,
         UcPathTransactions,
         SeedSegmentClassifications,
