@@ -1,4 +1,5 @@
 using System.Data;
+using System.Diagnostics;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -154,29 +155,44 @@ public sealed class UcPathTransactionsImportService
         }
 
         var commandText = $"EXEC (@remoteQuery, @windowStart, @windowEnd) AT [{HcmLinkedServer}];";
-        var totalRowsCopied =
-            await BulkCopyLinkedQueryAsync(
-                sourceConnectionString,
-                commandText,
-                [
-                    new SqlParameter("@remoteQuery", SqlDbType.NVarChar, -1) { Value = salarySql },
-                    new SqlParameter("@windowStart", SqlDbType.Date) { Value = windowStart },
-                    new SqlParameter("@windowEnd", SqlDbType.Date) { Value = windowEnd },
-                ],
-                destination,
-                transaction,
-                cancellationToken)
-            + await BulkCopyLinkedQueryAsync(
-                sourceConnectionString,
-                commandText,
-                [
-                    new SqlParameter("@remoteQuery", SqlDbType.NVarChar, -1) { Value = fringSql },
-                    new SqlParameter("@windowStart", SqlDbType.Date) { Value = windowStart },
-                    new SqlParameter("@windowEnd", SqlDbType.Date) { Value = windowEnd },
-                ],
-                destination,
-                transaction,
-                cancellationToken);
+        // The pulls are timed separately so a slow or timed out run shows which one.
+        var pullTimer = Stopwatch.StartNew();
+        _logger.LogInformation("Starting the UCPath salary pull");
+        var salaryRowsCopied = await BulkCopyLinkedQueryAsync(
+            sourceConnectionString,
+            commandText,
+            [
+                new SqlParameter("@remoteQuery", SqlDbType.NVarChar, -1) { Value = salarySql },
+                new SqlParameter("@windowStart", SqlDbType.Date) { Value = windowStart },
+                new SqlParameter("@windowEnd", SqlDbType.Date) { Value = windowEnd },
+            ],
+            destination,
+            transaction,
+            cancellationToken);
+        _logger.LogInformation(
+            "UCPath salary pull copied {RowCount} rows in {ElapsedSeconds} seconds",
+            salaryRowsCopied,
+            (int)pullTimer.Elapsed.TotalSeconds);
+
+        pullTimer.Restart();
+        _logger.LogInformation("Starting the UCPath fringe pull");
+        var fringeRowsCopied = await BulkCopyLinkedQueryAsync(
+            sourceConnectionString,
+            commandText,
+            [
+                new SqlParameter("@remoteQuery", SqlDbType.NVarChar, -1) { Value = fringSql },
+                new SqlParameter("@windowStart", SqlDbType.Date) { Value = windowStart },
+                new SqlParameter("@windowEnd", SqlDbType.Date) { Value = windowEnd },
+            ],
+            destination,
+            transaction,
+            cancellationToken);
+        _logger.LogInformation(
+            "UCPath fringe pull copied {RowCount} rows in {ElapsedSeconds} seconds",
+            fringeRowsCopied,
+            (int)pullTimer.Elapsed.TotalSeconds);
+
+        var totalRowsCopied = salaryRowsCopied + fringeRowsCopied;
 
         int purposesCorrected;
         await using (var correct = new SqlCommand(CorrectPurposeSql, destination, transaction))
