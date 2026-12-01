@@ -92,6 +92,7 @@ builder.Services.AddScoped<IJobCodeClassificationService, JobCodeClassificationS
 builder.Services.AddScoped<ImportRunOrchestrator>();
 builder.Services.AddSingleton<IImportRunStarter, ImportRunStarter>();
 builder.Services.AddScoped<ChartSegmentsImportService>();
+builder.Services.AddScoped<FacultyPortfolioImportService>();
 builder.Services.AddScoped<AeTransactionsImportService>();
 builder.Services.AddScoped<UcPathTransactionsImportService>();
 builder.Services.AddScoped<SprocStageService>();

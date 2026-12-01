@@ -122,6 +122,66 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
     }
 
     [Fact]
+    public async Task Faculty_portfolio_import_replaces_destination_with_linked_query_rows()
+    {
+        await fixture.ClearDataTablesAsync();
+        await using var connection = await OpenConnectionAsync();
+        await connection.ExecuteAsync(
+            "INSERT INTO [data].[FacultyPortfolioTaskPurposes] ([Project], [Task], [Purpose]) VALUES ('OLD', 'T1', '40');");
+
+        var linkedServer = new FakeLinkedServerQueryExecutor(FacultyPortfolioRows());
+        await using var db = fixture.CreateDataDbContext();
+        var service = new FacultyPortfolioImportService(
+            db,
+            Configuration(),
+            NullLogger<FacultyPortfolioImportService>.Instance,
+            linkedServer,
+            new SqlBulkCopyWriter());
+
+        var rowsImported = await service.ImportAsync(CancellationToken.None);
+
+        rowsImported.Should().Be(2);
+        var rows = (await connection.QueryAsync<(string Project, string Task, string Purpose)>(
+            "SELECT [Project], [Task], [Purpose] FROM [data].[FacultyPortfolioTaskPurposes] ORDER BY [Project], [Task];"))
+            .ToList();
+        rows.Should().Equal(
+            ("PPMRC00006", "FACEXP", "45"),
+            ("PPMRC00006", "SWMP25", "45"));
+        var call = linkedServer.Calls.Should().ContainSingle().Subject;
+        call.CommandText.Should().Be($"EXEC (@remoteQuery) AT [{FacultyPortfolioImportService.RemoteLinkedServer}];");
+        call.Parameters.Single(parameter => parameter.Name == "@remoteQuery").Value
+            .Should().Be(FacultyPortfolioImportService.BuildRemoteQuery());
+    }
+
+    [Fact]
+    public async Task Faculty_portfolio_import_keeps_the_existing_lookup_when_the_source_returns_no_rows()
+    {
+        await fixture.ClearDataTablesAsync();
+        await using var connection = await OpenConnectionAsync();
+        await connection.ExecuteAsync(
+            "INSERT INTO [data].[FacultyPortfolioTaskPurposes] ([Project], [Task], [Purpose]) VALUES ('OLD', 'T1', '40');");
+
+        var emptySource = Table(("project", typeof(string)), ("task", typeof(string)), ("purpose", typeof(string)));
+        var linkedServer = new FakeLinkedServerQueryExecutor(emptySource);
+        await using var db = fixture.CreateDataDbContext();
+        var service = new FacultyPortfolioImportService(
+            db,
+            Configuration(),
+            NullLogger<FacultyPortfolioImportService>.Instance,
+            linkedServer,
+            new SqlBulkCopyWriter());
+
+        var act = () => service.ImportAsync(CancellationToken.None);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>())
+            .WithMessage(FacultyPortfolioImportService.EmptySourceMessage);
+        var rows = (await connection.QueryAsync<(string Project, string Task, string Purpose)>(
+            "SELECT [Project], [Task], [Purpose] FROM [data].[FacultyPortfolioTaskPurposes];"))
+            .ToList();
+        rows.Should().Equal(("OLD", "T1", "40"));
+    }
+
+    [Fact]
     public async Task UcPath_import_bulk_copies_salary_and_fringe_rows_then_applies_name_and_job_enrichment()
     {
         await fixture.ClearDataTablesAsync();
@@ -130,6 +190,9 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             """
             INSERT INTO [data].[Projects] ([AccessionNumber], [NifaProjectNumber], [Is204], [Sfn], [AEProjectNumber])
             VALUES ('A000001', 'NIFA-CG', 1, '204', 'PR204');
+
+            INSERT INTO [data].[FacultyPortfolioTaskPurposes] ([Project], [Task], [Purpose])
+            VALUES ('PPMRC00006', 'FACEXP', '45');
             """);
 
         var linkedServer = new FakeLinkedServerQueryExecutor(
@@ -165,6 +228,86 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             $"EXEC (@remoteQuery, @effDtCeiling) AT [{UcPathTransactionsImportService.HcmLinkedServer}];");
     }
 
+    [Fact]
+    public async Task UcPath_import_corrects_purpose_from_the_faculty_portfolio_by_project_and_task()
+    {
+        await fixture.ClearDataTablesAsync();
+        await using var connection = await OpenConnectionAsync();
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[FacultyPortfolioTaskPurposes] ([Project], [Task], [Purpose])
+            VALUES ('PPMRC00006', 'FACEXP', '45'), ('PPMRC00006', 'YOUNGT', '45'), ('PPMRC00009', 'TTDFLT', '40');
+            """);
+
+        var salary = UcPathTransactionTable();
+        AddUcPathTransactionRow(salary, "MISCODED", "E01", "1234", purpose: "40", task: "FACEXP", project: "PPMRC00006");
+        AddUcPathTransactionRow(salary, "ALREADY-RIGHT", "E01", "1234", purpose: "45", task: "YOUNGT", project: "PPMRC00006");
+        // the rule covers every row, not only rows sent as 40
+        AddUcPathTransactionRow(salary, "TO-FORTY", "E01", "1234", purpose: "45", task: "TTDFLT", project: "PPMRC00009");
+        AddUcPathTransactionRow(salary, "OTHER-TASK", "E01", "1234", purpose: "40", task: "NOTINRPT", project: "PPMRC00006");
+        AddUcPathTransactionRow(salary, "NO-TASK", "E01", "1234", purpose: "40", task: null, project: "PPMRC00006");
+        // sponsored projects are not in the report, so they keep the purpose UCPath sent
+        AddUcPathTransactionRow(salary, "SPONSORED", "E01", "1234", purpose: "40", task: "TASK01", project: "SP0A253966");
+
+        var linkedServer = new FakeLinkedServerQueryExecutor(
+            salary,
+            UcPathTransactionTable(),
+            EmployeeNameRows(),
+            JobCodeRows());
+        await using var db = fixture.CreateDataDbContext();
+        var service = new UcPathTransactionsImportService(
+            db,
+            Configuration(),
+            NullLogger<UcPathTransactionsImportService>.Instance,
+            linkedServer,
+            new SqlBulkCopyWriter(), new RecordingExpenseReviewFilterCacheInvalidator());
+
+        await service.ImportAsync(new DateOnly(2024, 10, 1), new DateOnly(2025, 9, 30), CancellationToken.None);
+
+        var rows = (await connection.QueryAsync<(string Id, string Purpose, string? SourcePurpose)>(
+            "SELECT [LaborTransactionId], [Purpose], [SourcePurpose] FROM [data].[UcPathTransactions] ORDER BY [LaborTransactionId];"))
+            .ToList();
+        rows.Should().Equal(
+            ("ALREADY-RIGHT", "45", null),
+            ("MISCODED", "45", "40"),
+            ("NO-TASK", "40", null),
+            ("OTHER-TASK", "40", null),
+            ("SPONSORED", "40", null),
+            ("TO-FORTY", "40", "45"));
+    }
+
+    [Fact]
+    public async Task UcPath_import_fails_before_deleting_rows_when_the_faculty_portfolio_is_empty()
+    {
+        await fixture.ClearDataTablesAsync();
+        await using var connection = await OpenConnectionAsync();
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[UcPathTransactions]
+                ([LaborTransactionId], [Entity], [Fund], [FinancialDepartment], [ParentDepartment], [Account], [Purpose],
+                 [Project], [Activity], [ErnCode], [EmployeeId], [PositionNumber], [Hours], [Amount], [CalculatedFte],
+                 [PayPeriodEndDate], [FringeBenefitSalaryCd], [FiscalYear], [Period], [EmpRcd])
+            VALUES ('EXISTING', '3310', '13U02', 'D1', 'D1', 'A1', '44', 'PR1', 'AC1', 'E01', '20000001', 'POS00001',
+                    80, 100, 0.5, '2024-10-31', 'S', 2024, '4', 0);
+            """);
+
+        var linkedServer = new FakeLinkedServerQueryExecutor();
+        await using var db = fixture.CreateDataDbContext();
+        var service = new UcPathTransactionsImportService(
+            db,
+            Configuration(),
+            NullLogger<UcPathTransactionsImportService>.Instance,
+            linkedServer,
+            new SqlBulkCopyWriter(), new RecordingExpenseReviewFilterCacheInvalidator());
+
+        var act = () => service.ImportAsync(new DateOnly(2024, 10, 1), new DateOnly(2025, 9, 30), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>())
+            .WithMessage(UcPathTransactionsImportService.EmptyFacultyPortfolioMessage);
+        (await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM [data].[UcPathTransactions];")).Should().Be(1);
+        linkedServer.Calls.Should().BeEmpty();
+    }
+
     private async Task<SqlConnection> OpenConnectionAsync()
     {
         var connection = new SqlConnection(fixture.ConnectionString);
@@ -196,6 +339,14 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             .Build();
 
     private static DataTable EmptyRows() => new();
+
+    private static DataTable FacultyPortfolioRows()
+    {
+        var table = Table(("project", typeof(string)), ("task", typeof(string)), ("purpose", typeof(string)));
+        table.Rows.Add("PPMRC00006", "FACEXP", "45");
+        table.Rows.Add("PPMRC00006", "SWMP25", "45");
+        return table;
+    }
 
     private static DataTable PgmProjectRows()
     {
@@ -401,9 +552,21 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
         return table;
     }
 
-    private static DataTable UcPathTransactionRows(string id, string ernCode, object jobCode)
+    private static DataTable UcPathTransactionRows(
+        string id,
+        string ernCode,
+        object jobCode,
+        string purpose = "P1",
+        object? task = null,
+        string project = "PR204")
     {
-        var table = Table(
+        var table = UcPathTransactionTable();
+        AddUcPathTransactionRow(table, id, ernCode, jobCode, purpose, task, project);
+        return table;
+    }
+
+    private static DataTable UcPathTransactionTable() =>
+        Table(
             ("labor_transaction_id", typeof(string)),
             ("entity", typeof(string)),
             ("fund", typeof(string)),
@@ -414,6 +577,7 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             ("program", typeof(string)),
             ("project", typeof(string)),
             ("activity", typeof(string)),
+            ("task", typeof(string)),
             ("erncd", typeof(string)),
             ("ern_description", typeof(string)),
             ("employee_id", typeof(string)),
@@ -433,6 +597,15 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             ("emp_rcd", typeof(short)),
             ("eff_seq", typeof(short)));
 
+    private static void AddUcPathTransactionRow(
+        DataTable table,
+        string id,
+        string ernCode,
+        object jobCode,
+        string purpose = "P1",
+        object? task = null,
+        string project = "PR204")
+    {
         table.Rows.Add(
             id,
             "3310",
@@ -440,10 +613,11 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             "D1",
             "D1",
             "A1",
-            "P1",
+            purpose,
             DBNull.Value,
-            "PR204",
+            project,
             "AC1",
+            task ?? DBNull.Value,
             ernCode,
             "Regular",
             "20000001",
@@ -462,7 +636,6 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             "4",
             (short)0,
             (short)0);
-        return table;
     }
 
     private static DataTable EmployeeNameRows()

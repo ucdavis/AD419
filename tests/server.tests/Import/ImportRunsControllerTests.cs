@@ -93,11 +93,11 @@ public class ImportRunsControllerTests
         dto.Status.Should().Be(ImportRunStatus.Running);
         dto.CycleStart.Should().Be(new DateOnly(2024, 10, 1));
         dto.CycleEnd.Should().Be(new DateOnly(2025, 9, 30));
-        dto.Stages.Should().HaveCount(13);
+        dto.Stages.Should().HaveCount(14);
         dto.Stages.Should().OnlyContain(s => s.Status == ImportStageStatus.Pending);
         dto.Stages.Select(s => s.Name).Should().ContainInOrder(ImportStageNames.All);
         starter.StartedRunIds.Should().Equal(dto.Id);
-        (await db.ImportRuns.Include(r => r.Stages).SingleAsync()).Stages.Should().HaveCount(13);
+        (await db.ImportRuns.Include(r => r.Stages).SingleAsync()).Stages.Should().HaveCount(14);
     }
 
     [Fact]

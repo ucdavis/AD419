@@ -12,6 +12,9 @@ public sealed class UcPathTransactionsImportService
 {
     public const string HcmLinkedServer = "AIT_BISTG_PRD-CAES_HCMODS_APPUSER";
 
+    public const string EmptyFacultyPortfolioMessage =
+        "Faculty portfolio task purposes are empty; run the Faculty dept portfolio import first.";
+
     private const int CommandTimeoutSeconds = DataDbConnection.ImportCommandTimeoutSeconds;
     private const string DestinationTable = "[data].[UcPathTransactions]";
 
@@ -31,6 +34,7 @@ public sealed class UcPathTransactionsImportService
         new("program", "Program"),
         new("project", "Project"),
         new("activity", "Activity"),
+        new("task", "Task"),
         new("erncd", "ErnCode"),
         new("ern_description", "ErnDescription"),
         new("employee_id", "EmployeeId"),
@@ -67,6 +71,24 @@ public sealed class UcPathTransactionsImportService
         new("title_code", "TitleCode"),
     ];
 
+    private const string FacultyPortfolioCountSql = "SELECT COUNT(*) FROM [data].[FacultyPortfolioTaskPurposes];";
+
+    private const string CorrectPurposeSql =
+        """
+        -- The Faculty and Department Portfolio Report holds the purpose of each
+        -- project task. UCPath sends some research payroll as 40; AE corrects it
+        -- when the payroll posts, so the report is the source of truth. Sponsored
+        -- projects are not in the lookup (the report has no purpose for them) and
+        -- keep the purpose UCPath sent.
+        UPDATE t
+        SET [SourcePurpose] = t.[Purpose],
+            [Purpose] = f.[Purpose]
+        FROM [data].[UcPathTransactions] t
+        JOIN [data].[FacultyPortfolioTaskPurposes] f
+            ON f.[Project] = t.[Project] AND f.[Task] = t.[Task]
+        WHERE f.[Purpose] <> t.[Purpose];
+        """;
+
     private readonly DataDbContext _dataDbContext;
     private readonly IConfiguration _configuration;
     private readonly ILogger<UcPathTransactionsImportService> _logger;
@@ -102,6 +124,20 @@ public sealed class UcPathTransactionsImportService
 
         var projects204 = await ImportSql.ReadListAsync(destination, ImportSql.Projects204Sql, cancellationToken);
         var bcbsDepartments = await ImportSql.ReadListAsync(destination, ImportSql.BcbsDepartmentsSql, cancellationToken);
+
+        // Fail closed, and before the delete below: without the faculty portfolio
+        // the purpose correction would silently do nothing and miscoded payroll
+        // would stay excluded.
+        await using (var countLookup = new SqlCommand(FacultyPortfolioCountSql, destination))
+        {
+            countLookup.CommandTimeout = CommandTimeoutSeconds;
+            var lookupRows = (int)(await countLookup.ExecuteScalarAsync(cancellationToken))!;
+            if (lookupRows == 0)
+            {
+                throw new InvalidOperationException(EmptyFacultyPortfolioMessage);
+            }
+        }
+
         var (windowStart, windowEnd) = ImportSql.BufferedWindow(cycleStart, cycleEnd);
         var fteDenominatorHours = ImportSql.HoursInFederalFiscalYear(cycleEnd.Year);
 
@@ -142,11 +178,19 @@ public sealed class UcPathTransactionsImportService
                 transaction,
                 cancellationToken);
 
+        int purposesCorrected;
+        await using (var correct = new SqlCommand(CorrectPurposeSql, destination, transaction))
+        {
+            correct.CommandTimeout = CommandTimeoutSeconds;
+            purposesCorrected = await correct.ExecuteNonQueryAsync(cancellationToken);
+        }
+
         await transaction.CommitAsync(cancellationToken);
         _filterCacheInvalidator.InvalidateAll();
 
         var rowsImported = (int)totalRowsCopied;
         _logger.LogInformation("Imported {RowCount} UCPath transactions", rowsImported);
+        _logger.LogInformation("Corrected the purpose on {RowCount} UCPath transactions", purposesCorrected);
 
         await EnrichEmployeeNamesAsync(sourceConnectionString, destination, cancellationToken);
         await EnrichJobCodesAsync(sourceConnectionString, destination, windowEnd, cancellationToken);
@@ -293,6 +337,11 @@ public sealed class UcPathTransactionsImportService
     // filter; UC_EARN_END_DT also exists but the 2025 notes say not to use it.
     // ACCOUNTING_PERIOD is limited to 1-13 like the 2025 process, which drops
     // the few source rows that carry a year (e.g. 2025) in that column.
+    // PRODUCT carries the PPM task (probed 2026-11-30: values like TASK01 and
+    // TTDFLT; blank or 000000 on rows with no PPM project). Purpose 40 is pulled
+    // because some research payroll is miscoded as 40 at the source; the purpose
+    // is corrected from the faculty portfolio after the pull, and rows that stay
+    // on 40 are excluded by the purpose classification.
     public static string BuildSalaryQuery(
         IReadOnlyList<string> projects204,
         IReadOnlyList<string> bcbsDepartments,
@@ -309,6 +358,7 @@ public sealed class UcPathTransactionsImportService
             NULLIF(TRIM(PROGRAM_CODE), '') AS program,
             NULLIF(TRIM(PROJECT_ID), '') AS project,
             NULLIF(TRIM(CHARTFIELD1), '') AS activity,
+            NULLIF(TRIM(PRODUCT), '') AS task,
             NULLIF(TRIM(ERNCD), '') AS erncd,
             NULLIF(TRIM(UC_EARNCD_DESCR), '') AS ern_description,
             NULLIF(TRIM(EMPLID), '') AS employee_id,
@@ -334,7 +384,7 @@ public sealed class UcPathTransactionsImportService
           AND ACCOUNTING_PERIOD BETWEEN 1 AND 13
           AND PAY_END_DT BETWEEN ? AND ?
           AND NULLIF(TRIM(POSITION_NBR), '') IS NOT NULL
-          AND (FUND_CODE = '13U02' OR CLASS_FLD IN ('44','45','78'){Source204Arm(projects204)}){BcbsFilter(projects204, bcbsDepartments)}
+          AND (FUND_CODE = '13U02' OR CLASS_FLD IN ('40','44','45','78'){Source204Arm(projects204)}){BcbsFilter(projects204, bcbsDepartments)}
         """;
 
     // Column names verified against the warehouse 2026-07-30. The fringe view has
@@ -355,6 +405,7 @@ public sealed class UcPathTransactionsImportService
             NULLIF(TRIM(PROGRAM_CODE), '') AS program,
             NULLIF(TRIM(PROJECT_ID), '') AS project,
             NULLIF(TRIM(CHARTFIELD1), '') AS activity,
+            NULLIF(TRIM(PRODUCT), '') AS task,
             'XXX' AS erncd,
             CAST(NULL AS VARCHAR2(120)) AS ern_description,
             NULLIF(TRIM(EMPLID), '') AS employee_id,
@@ -380,7 +431,7 @@ public sealed class UcPathTransactionsImportService
           AND ACCOUNTING_PERIOD BETWEEN 1 AND 13
           AND PAY_END_DT BETWEEN ? AND ?
           AND NULLIF(TRIM(POSITION_NBR), '') IS NOT NULL
-          AND (FUND_CODE = '13U02' OR CLASS_FLD IN ('44','45','78'){Source204Arm(projects204)}){BcbsFilter(projects204, bcbsDepartments)}
+          AND (FUND_CODE = '13U02' OR CLASS_FLD IN ('40','44','45','78'){Source204Arm(projects204)}){BcbsFilter(projects204, bcbsDepartments)}
         """;
 
     private static string Source204Arm(IReadOnlyList<string> projects204) =>
