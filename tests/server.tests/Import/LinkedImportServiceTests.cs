@@ -122,6 +122,38 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
     }
 
     [Fact]
+    public async Task Faculty_portfolio_import_replaces_destination_with_linked_query_rows()
+    {
+        await fixture.ClearDataTablesAsync();
+        await using var connection = await OpenConnectionAsync();
+        await connection.ExecuteAsync(
+            "INSERT INTO [data].[FacultyPortfolioTaskPurposes] ([Project], [Task], [Purpose]) VALUES ('OLD', 'T1', '40');");
+
+        var linkedServer = new FakeLinkedServerQueryExecutor(FacultyPortfolioRows());
+        await using var db = fixture.CreateDataDbContext();
+        var service = new FacultyPortfolioImportService(
+            db,
+            Configuration(),
+            NullLogger<FacultyPortfolioImportService>.Instance,
+            linkedServer,
+            new SqlBulkCopyWriter());
+
+        var rowsImported = await service.ImportAsync(CancellationToken.None);
+
+        rowsImported.Should().Be(2);
+        var rows = (await connection.QueryAsync<(string Project, string Task, string Purpose)>(
+            "SELECT [Project], [Task], [Purpose] FROM [data].[FacultyPortfolioTaskPurposes] ORDER BY [Project], [Task];"))
+            .ToList();
+        rows.Should().Equal(
+            ("PPMRC00006", "FACEXP", "45"),
+            ("PPMRC00006", "SWMP25", "45"));
+        var call = linkedServer.Calls.Should().ContainSingle().Subject;
+        call.CommandText.Should().Be($"EXEC (@remoteQuery) AT [{FacultyPortfolioImportService.RemoteLinkedServer}];");
+        call.Parameters.Single(parameter => parameter.Name == "@remoteQuery").Value
+            .Should().Be(FacultyPortfolioImportService.BuildRemoteQuery());
+    }
+
+    [Fact]
     public async Task UcPath_import_bulk_copies_salary_and_fringe_rows_then_applies_name_and_job_enrichment()
     {
         await fixture.ClearDataTablesAsync();
@@ -196,6 +228,14 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             .Build();
 
     private static DataTable EmptyRows() => new();
+
+    private static DataTable FacultyPortfolioRows()
+    {
+        var table = Table(("project", typeof(string)), ("task", typeof(string)), ("purpose", typeof(string)));
+        table.Rows.Add("PPMRC00006", "FACEXP", "45");
+        table.Rows.Add("PPMRC00006", "SWMP25", "45");
+        return table;
+    }
 
     private static DataTable PgmProjectRows()
     {
