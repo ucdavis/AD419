@@ -20,7 +20,7 @@ CREATE TABLE [data].[UcPathTransactions]
     [Program]                NVARCHAR(50)   NULL,
     [Project]                NVARCHAR(50)   NOT NULL,
     [Activity]               NVARCHAR(50)   NOT NULL,
-    [Task]                   NVARCHAR(50)   NULL,       -- PPM task, from PRODUCT on the labor views; NULL on rows with no PPM project
+    [Task]                   NVARCHAR(50)   NULL,       -- PPM task, from PRODUCT on the labor views; rows with no PPM project have NULL (blank at the source) or the filler 000000, kept as sent
 
     [FinanceDocTypeCd]       NVARCHAR(4)    NULL,
     -- Components of the natural key are required.
