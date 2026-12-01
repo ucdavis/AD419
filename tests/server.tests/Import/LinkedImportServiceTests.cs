@@ -154,6 +154,34 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
     }
 
     [Fact]
+    public async Task Faculty_portfolio_import_keeps_the_existing_lookup_when_the_source_returns_no_rows()
+    {
+        await fixture.ClearDataTablesAsync();
+        await using var connection = await OpenConnectionAsync();
+        await connection.ExecuteAsync(
+            "INSERT INTO [data].[FacultyPortfolioTaskPurposes] ([Project], [Task], [Purpose]) VALUES ('OLD', 'T1', '40');");
+
+        var emptySource = Table(("project", typeof(string)), ("task", typeof(string)), ("purpose", typeof(string)));
+        var linkedServer = new FakeLinkedServerQueryExecutor(emptySource);
+        await using var db = fixture.CreateDataDbContext();
+        var service = new FacultyPortfolioImportService(
+            db,
+            Configuration(),
+            NullLogger<FacultyPortfolioImportService>.Instance,
+            linkedServer,
+            new SqlBulkCopyWriter());
+
+        var act = () => service.ImportAsync(CancellationToken.None);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>())
+            .WithMessage(FacultyPortfolioImportService.EmptySourceMessage);
+        var rows = (await connection.QueryAsync<(string Project, string Task, string Purpose)>(
+            "SELECT [Project], [Task], [Purpose] FROM [data].[FacultyPortfolioTaskPurposes];"))
+            .ToList();
+        rows.Should().Equal(("OLD", "T1", "40"));
+    }
+
+    [Fact]
     public async Task UcPath_import_bulk_copies_salary_and_fringe_rows_then_applies_name_and_job_enrichment()
     {
         await fixture.ClearDataTablesAsync();

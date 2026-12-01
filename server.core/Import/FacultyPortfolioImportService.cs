@@ -14,6 +14,7 @@ namespace Server.Core.Import;
 public sealed class FacultyPortfolioImportService
 {
     public const string RemoteLinkedServer = "AE_Redshift_PROD";
+    public const string EmptySourceMessage = "The faculty dept portfolio report returned no task purposes; the existing lookup was kept.";
 
     private const int CommandTimeoutSeconds = DataDbConnection.ImportCommandTimeoutSeconds;
     private const string DestinationTable = "[data].[FacultyPortfolioTaskPurposes]";
@@ -76,6 +77,14 @@ public sealed class FacultyPortfolioImportService
                 reader,
                 ct),
             cancellationToken);
+
+        // An empty report means the source is broken, not that every purpose is
+        // gone. Throwing before the commit rolls back the delete, so the last good
+        // lookup survives and the run stops before the later stages replace data.
+        if (rowsCopied == 0)
+        {
+            throw new InvalidOperationException(EmptySourceMessage);
+        }
 
         await transaction.CommitAsync(cancellationToken);
 
