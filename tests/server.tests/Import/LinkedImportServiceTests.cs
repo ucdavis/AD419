@@ -162,6 +162,9 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             """
             INSERT INTO [data].[Projects] ([AccessionNumber], [NifaProjectNumber], [Is204], [Sfn], [AEProjectNumber])
             VALUES ('A000001', 'NIFA-CG', 1, '204', 'PR204');
+
+            INSERT INTO [data].[FacultyPortfolioTaskPurposes] ([Project], [Task], [Purpose])
+            VALUES ('PPMRC00006', 'FACEXP', '45');
             """);
 
         var linkedServer = new FakeLinkedServerQueryExecutor(
@@ -195,6 +198,86 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             $"EXEC (@remoteQuery, @windowStart, @windowEnd) AT [{UcPathTransactionsImportService.HcmLinkedServer}];",
             $"EXEC (@remoteQuery) AT [{UcPathTransactionsImportService.HcmLinkedServer}];",
             $"EXEC (@remoteQuery, @effDtCeiling) AT [{UcPathTransactionsImportService.HcmLinkedServer}];");
+    }
+
+    [Fact]
+    public async Task UcPath_import_corrects_purpose_from_the_faculty_portfolio_by_project_and_task()
+    {
+        await fixture.ClearDataTablesAsync();
+        await using var connection = await OpenConnectionAsync();
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[FacultyPortfolioTaskPurposes] ([Project], [Task], [Purpose])
+            VALUES ('PPMRC00006', 'FACEXP', '45'), ('PPMRC00006', 'YOUNGT', '45'), ('PPMRC00009', 'TTDFLT', '40');
+            """);
+
+        var salary = UcPathTransactionTable();
+        AddUcPathTransactionRow(salary, "MISCODED", "E01", "1234", purpose: "40", task: "FACEXP", project: "PPMRC00006");
+        AddUcPathTransactionRow(salary, "ALREADY-RIGHT", "E01", "1234", purpose: "45", task: "YOUNGT", project: "PPMRC00006");
+        // the rule covers every row, not only rows sent as 40
+        AddUcPathTransactionRow(salary, "TO-FORTY", "E01", "1234", purpose: "45", task: "TTDFLT", project: "PPMRC00009");
+        AddUcPathTransactionRow(salary, "OTHER-TASK", "E01", "1234", purpose: "40", task: "NOTINRPT", project: "PPMRC00006");
+        AddUcPathTransactionRow(salary, "NO-TASK", "E01", "1234", purpose: "40", task: null, project: "PPMRC00006");
+        // sponsored projects are not in the report, so they keep the purpose UCPath sent
+        AddUcPathTransactionRow(salary, "SPONSORED", "E01", "1234", purpose: "40", task: "TASK01", project: "SP0A253966");
+
+        var linkedServer = new FakeLinkedServerQueryExecutor(
+            salary,
+            UcPathTransactionTable(),
+            EmployeeNameRows(),
+            JobCodeRows());
+        await using var db = fixture.CreateDataDbContext();
+        var service = new UcPathTransactionsImportService(
+            db,
+            Configuration(),
+            NullLogger<UcPathTransactionsImportService>.Instance,
+            linkedServer,
+            new SqlBulkCopyWriter(), new RecordingExpenseReviewFilterCacheInvalidator());
+
+        await service.ImportAsync(new DateOnly(2024, 10, 1), new DateOnly(2025, 9, 30), CancellationToken.None);
+
+        var rows = (await connection.QueryAsync<(string Id, string Purpose, string? SourcePurpose)>(
+            "SELECT [LaborTransactionId], [Purpose], [SourcePurpose] FROM [data].[UcPathTransactions] ORDER BY [LaborTransactionId];"))
+            .ToList();
+        rows.Should().Equal(
+            ("ALREADY-RIGHT", "45", null),
+            ("MISCODED", "45", "40"),
+            ("NO-TASK", "40", null),
+            ("OTHER-TASK", "40", null),
+            ("SPONSORED", "40", null),
+            ("TO-FORTY", "40", "45"));
+    }
+
+    [Fact]
+    public async Task UcPath_import_fails_before_deleting_rows_when_the_faculty_portfolio_is_empty()
+    {
+        await fixture.ClearDataTablesAsync();
+        await using var connection = await OpenConnectionAsync();
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[UcPathTransactions]
+                ([LaborTransactionId], [Entity], [Fund], [FinancialDepartment], [ParentDepartment], [Account], [Purpose],
+                 [Project], [Activity], [ErnCode], [EmployeeId], [PositionNumber], [Hours], [Amount], [CalculatedFte],
+                 [PayPeriodEndDate], [FringeBenefitSalaryCd], [FiscalYear], [Period], [EmpRcd])
+            VALUES ('EXISTING', '3310', '13U02', 'D1', 'D1', 'A1', '44', 'PR1', 'AC1', 'E01', '20000001', 'POS00001',
+                    80, 100, 0.5, '2024-10-31', 'S', 2024, '4', 0);
+            """);
+
+        var linkedServer = new FakeLinkedServerQueryExecutor();
+        await using var db = fixture.CreateDataDbContext();
+        var service = new UcPathTransactionsImportService(
+            db,
+            Configuration(),
+            NullLogger<UcPathTransactionsImportService>.Instance,
+            linkedServer,
+            new SqlBulkCopyWriter(), new RecordingExpenseReviewFilterCacheInvalidator());
+
+        var act = () => service.ImportAsync(new DateOnly(2024, 10, 1), new DateOnly(2025, 9, 30), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>())
+            .WithMessage(UcPathTransactionsImportService.EmptyFacultyPortfolioMessage);
+        (await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM [data].[UcPathTransactions];")).Should().Be(1);
+        linkedServer.Calls.Should().BeEmpty();
     }
 
     private async Task<SqlConnection> OpenConnectionAsync()

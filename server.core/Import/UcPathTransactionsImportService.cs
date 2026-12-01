@@ -12,6 +12,9 @@ public sealed class UcPathTransactionsImportService
 {
     public const string HcmLinkedServer = "AIT_BISTG_PRD-CAES_HCMODS_APPUSER";
 
+    public const string EmptyFacultyPortfolioMessage =
+        "Faculty portfolio task purposes are empty; run the Faculty dept portfolio import first.";
+
     private const int CommandTimeoutSeconds = DataDbConnection.ImportCommandTimeoutSeconds;
     private const string DestinationTable = "[data].[UcPathTransactions]";
 
@@ -68,6 +71,24 @@ public sealed class UcPathTransactionsImportService
         new("title_code", "TitleCode"),
     ];
 
+    private const string FacultyPortfolioCountSql = "SELECT COUNT(*) FROM [data].[FacultyPortfolioTaskPurposes];";
+
+    private const string CorrectPurposeSql =
+        """
+        -- The Faculty and Department Portfolio Report holds the purpose of each
+        -- project task. UCPath sends some research payroll as 40; AE corrects it
+        -- when the payroll posts, so the report is the source of truth. Sponsored
+        -- projects are not in the lookup (the report has no purpose for them) and
+        -- keep the purpose UCPath sent.
+        UPDATE t
+        SET [SourcePurpose] = t.[Purpose],
+            [Purpose] = f.[Purpose]
+        FROM [data].[UcPathTransactions] t
+        JOIN [data].[FacultyPortfolioTaskPurposes] f
+            ON f.[Project] = t.[Project] AND f.[Task] = t.[Task]
+        WHERE f.[Purpose] <> t.[Purpose];
+        """;
+
     private readonly DataDbContext _dataDbContext;
     private readonly IConfiguration _configuration;
     private readonly ILogger<UcPathTransactionsImportService> _logger;
@@ -103,6 +124,20 @@ public sealed class UcPathTransactionsImportService
 
         var projects204 = await ImportSql.ReadListAsync(destination, ImportSql.Projects204Sql, cancellationToken);
         var bcbsDepartments = await ImportSql.ReadListAsync(destination, ImportSql.BcbsDepartmentsSql, cancellationToken);
+
+        // Fail closed, and before the delete below: without the faculty portfolio
+        // the purpose correction would silently do nothing and miscoded payroll
+        // would stay excluded.
+        await using (var countLookup = new SqlCommand(FacultyPortfolioCountSql, destination))
+        {
+            countLookup.CommandTimeout = CommandTimeoutSeconds;
+            var lookupRows = (int)(await countLookup.ExecuteScalarAsync(cancellationToken))!;
+            if (lookupRows == 0)
+            {
+                throw new InvalidOperationException(EmptyFacultyPortfolioMessage);
+            }
+        }
+
         var (windowStart, windowEnd) = ImportSql.BufferedWindow(cycleStart, cycleEnd);
         var fteDenominatorHours = ImportSql.HoursInFederalFiscalYear(cycleEnd.Year);
 
@@ -143,11 +178,19 @@ public sealed class UcPathTransactionsImportService
                 transaction,
                 cancellationToken);
 
+        int purposesCorrected;
+        await using (var correct = new SqlCommand(CorrectPurposeSql, destination, transaction))
+        {
+            correct.CommandTimeout = CommandTimeoutSeconds;
+            purposesCorrected = await correct.ExecuteNonQueryAsync(cancellationToken);
+        }
+
         await transaction.CommitAsync(cancellationToken);
         _filterCacheInvalidator.InvalidateAll();
 
         var rowsImported = (int)totalRowsCopied;
         _logger.LogInformation("Imported {RowCount} UCPath transactions", rowsImported);
+        _logger.LogInformation("Corrected the purpose on {RowCount} UCPath transactions", purposesCorrected);
 
         await EnrichEmployeeNamesAsync(sourceConnectionString, destination, cancellationToken);
         await EnrichJobCodesAsync(sourceConnectionString, destination, windowEnd, cancellationToken);
