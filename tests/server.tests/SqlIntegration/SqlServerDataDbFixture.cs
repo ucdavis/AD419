@@ -78,6 +78,7 @@ public sealed class SqlServerDataDbFixture : IAsyncLifetime
             DELETE FROM [data].[Projects];
             DELETE FROM [data].[AETransactions];
             DELETE FROM [data].[UcPathTransactions];
+            DELETE FROM [data].[FacultyPortfolioTaskPurposes];
             DELETE FROM [data].[SegmentClassifications];
             DELETE FROM [data].[ChartSegments];
             DELETE FROM [data].[ActiveProjects];
