@@ -17,10 +17,28 @@ public class UcPathTransactionsImportServiceTests
         query.Should().Contain("BUSINESS_UNIT IN ('DVCMP','UCANR')");
         query.Should().Contain("OPERATING_UNIT IN ('3310','3110')");
         query.Should().Contain("DML_IND <> 'D'");
-        query.Should().Contain("FUND_CODE = '13U02' OR CLASS_FLD IN ('44','45','78')");
+        query.Should().Contain("FUND_CODE = '13U02' OR CLASS_FLD IN ('40','44','45','78')");
         query.Should().Contain("PROJECT_ID IN ('K30V4ALIUR','SP1A242572')");
         // pay period end date is the window filter, bound as placeholders
         query.Should().Contain("PAY_END_DT BETWEEN ? AND ?");
+    }
+
+    [Fact]
+    public void Queries_pull_purpose_40_so_miscoded_rows_can_be_corrected()
+    {
+        const string arm = "FUND_CODE = '13U02' OR CLASS_FLD IN ('40','44','45','78')";
+
+        UcPathTransactionsImportService.BuildSalaryQuery(Projects, Bcbs, 2088).Should().Contain(arm);
+        UcPathTransactionsImportService.BuildFringeQuery(Projects, Bcbs).Should().Contain(arm);
+    }
+
+    [Fact]
+    public void Queries_select_the_task_from_product()
+    {
+        const string column = "NULLIF(TRIM(PRODUCT), '') AS task";
+
+        UcPathTransactionsImportService.BuildSalaryQuery(Projects, Bcbs, 2088).Should().Contain(column);
+        UcPathTransactionsImportService.BuildFringeQuery(Projects, Bcbs).Should().Contain(column);
     }
 
     [Fact]

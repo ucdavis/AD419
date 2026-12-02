@@ -1,4 +1,5 @@
 import { fetchJson } from '../lib/api.ts';
+import { reloadJobCodeClassifications } from './jobCodeClassifications.ts';
 import { WORKFLOW_SNAPSHOT_KEY } from '@/queries.ts';
 import {
   queryOptions,
@@ -142,6 +143,7 @@ export const useUpdateSegmentClassification = () => {
       ]);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: SEGMENTS_KEY }),
+        reloadJobCodeClassifications(queryClient),
         queryClient.invalidateQueries({ queryKey: WORKFLOW_SNAPSHOT_KEY }),
         queryClient.resetQueries({ queryKey: ['autoAssociations'] }),
         queryClient.resetQueries(employeeDetailQueries),

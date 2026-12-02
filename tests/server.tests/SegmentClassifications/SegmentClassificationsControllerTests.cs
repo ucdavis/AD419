@@ -9,6 +9,7 @@ using Server.Helpers;
 using Server.Models.SegmentClassifications;
 using Server.Tests.AutoAssociations;
 using Server.Tests.Helpers;
+using Server.Tests.JobCodeClassifications;
 using Server.Tests.OrgRReview;
 using Server.Workflow;
 
@@ -27,7 +28,8 @@ public partial class SegmentClassificationsControllerTests : IDisposable
         RecordingExpenseReviewFilterCacheInvalidator? invalidator = null,
         IWorkflowService? workflowService = null) => new(db,
             invalidator ?? new RecordingExpenseReviewFilterCacheInvalidator(),
-            workflowService ?? new WorkflowService(appDb, db, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder()))
+            workflowService ?? new WorkflowService(appDb, db, new FakeOrgRReviewSeeder(),
+                new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService()))
     {
         ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = TestUser } },
     };

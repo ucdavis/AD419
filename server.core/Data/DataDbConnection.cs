@@ -9,6 +9,9 @@ public static class DataDbConnection
     // The AE pull streams ~465k rows through the linked server's row-by-row ODBC
     // fetch, which takes over 10 minutes on its own; 600s timed out in practice.
     public const int ImportCommandTimeoutSeconds = 3600;
+    // Linked server pulls wait on the remote side before the first row arrives.
+    // The UCPath payroll pull with purpose 40 waited past 3600s on 2026-12-01.
+    public const int LinkedServerCommandTimeoutSeconds = 10800;
 
     public static string Resolve(IConfiguration configuration, string? fallbackConnectionString)
     {

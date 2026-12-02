@@ -30,7 +30,7 @@ public sealed class LinkedServerQueryExecutor : ILinkedServerQueryExecutor
 
         await using var command = new SqlCommand(commandText, connection)
         {
-            CommandTimeout = DataDbConnection.ImportCommandTimeoutSeconds,
+            CommandTimeout = DataDbConnection.LinkedServerCommandTimeoutSeconds,
         };
 
         foreach (var parameter in parameters)
@@ -69,7 +69,7 @@ public sealed class SqlBulkCopyWriter : ISqlBulkCopyWriter
             : new SqlBulkCopy(destination, SqlBulkCopyOptions.Default, transaction);
 
         bulkCopy.DestinationTableName = destinationTableName;
-        bulkCopy.BulkCopyTimeout = DataDbConnection.ImportCommandTimeoutSeconds;
+        bulkCopy.BulkCopyTimeout = DataDbConnection.LinkedServerCommandTimeoutSeconds;
 
         foreach (var mapping in mappings)
         {

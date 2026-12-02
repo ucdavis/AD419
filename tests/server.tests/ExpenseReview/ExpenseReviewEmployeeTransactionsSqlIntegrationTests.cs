@@ -11,10 +11,12 @@ using Server.AutoAssociations;
 using Server.Controllers;
 using Server.Core.Domain;
 using Server.ExpenseReview;
+using Server.JobCodeClassifications;
 using Server.Models;
 using Server.Models.ExpenseReview;
 using Server.Models.SegmentClassifications;
 using Server.Tests.Helpers;
+using Server.Tests.JobCodeClassifications;
 using Server.Tests.OrgRReview;
 using Server.Tests.SqlIntegration;
 using Server.Workflow;
@@ -31,8 +33,10 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
     private const string NegativeId = "SCT300_3_0_E1_0_REG_RUN";
     private const string BonusId = "PJ500_5_0_E1_0_BON_RUN";
     private const string FringeId = "PJ600_6_0_E1_0_XXX_RUN";
-    private const string ZeroGroupId = "SCT700_7_0_E1_0_REG_RUN";
-    private const string ZeroGroupOffsetId = "SCT701_8_0_E1_0_REG_RUN";
+    private const string FteOnlyId = "SCT700_7_0_E1_0_REG_RUN";
+    private const string FteOnlyOffsetId = "SCT701_8_0_E1_0_REG_RUN";
+    private const string ZeroGroupId = "SCT702_7_0_E1_0_REG_RUN";
+    private const string ZeroGroupOffsetId = "SCT703_8_0_E1_0_REG_RUN";
     private const string ExcludedId = "PJ800_9_0_E1_0_REG_RUN";
     private const string UnclassifiedEarnId = "PJ900_10_0_E1_0_UNC_RUN";
 
@@ -49,19 +53,20 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
         report.FiscalYear.Should().Be("FY25");
         report.EmployeeId.Should().Be("E1");
         report.EmployeeName.Should().BeNull();
-        report.ReportFte.Should().Be(1.25m).And.Be(reportList.Single(row => row.EmployeeId == "E1").Fte);
-        report.TransactionCount.Should().Be(7);
+        report.ReportFte.Should().Be(1.55m).And.Be(reportList.Single(row => row.EmployeeId == "E1").Fte);
+        report.TransactionCount.Should().Be(9);
         report.TotalAmount.Should().Be(168m);
-        report.MatchingCount.Should().Be(7);
+        report.MatchingCount.Should().Be(9);
         report.MatchingAmount.Should().Be(168m);
-        report.Rows.Should().HaveCount(7).And.OnlyContain(row => row.EmployeeId == "E1" && row.ReportIncluded == true);
+        report.Rows.Should().HaveCount(9).And.OnlyContain(row => row.EmployeeId == "E1" && row.ReportIncluded == true);
         report.Rows.Select(row => row.Id).Should().BeEquivalentTo(
-            new[] { MainId, ZeroAmountId, OtherDepartmentId, NegativeId, BonusId, FringeId, UnclassifiedEarnId });
+            new[] { MainId, ZeroAmountId, OtherDepartmentId, NegativeId, BonusId, FringeId, UnclassifiedEarnId, FteOnlyId, FteOnlyOffsetId });
         report.Rows.Sum(row => row.ReportFteContribution).Should().Be(report.ReportFte);
         report.Rows.Select(row => row.FinancialDepartment).Distinct().Should().BeEquivalentTo(new[] { "D1", "D2" });
         report.Rows.Should().OnlyContain(row => row.JobCode == null && row.FteSfn == null);
         report.Rows.Single(row => row.Id == NegativeId).ReportFteContribution.Should().Be(-0.1m);
         report.Rows.Single(row => row.Id == ZeroAmountId).ReportFteContribution.Should().Be(0.05m);
+        report.Rows.Single(row => row.Id == FteOnlyId).ReportFteContribution.Should().Be(0.3m);
         foreach (var id in new[] { BonusId, FringeId, UnclassifiedEarnId })
         {
             var row = report.Rows.Single(row => row.Id == id);
@@ -73,7 +78,7 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
         report.Rows.Single(row => row.Id == FringeId).SalaryFringe.Should().Be("Fringe");
 
         all.ReportFte.Should().Be(report.ReportFte);
-        all.TransactionCount.Should().Be(10);
+        all.TransactionCount.Should().Be(12);
         all.TotalAmount.Should().Be(193m);
         all.Rows.Select(row => row.Id).Should().Contain(report.Rows.Select(row => row.Id));
         all.Rows.Sum(row => row.ReportFteContribution).Should().Be(report.ReportFte);
@@ -86,6 +91,7 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
             row.ReportStatus.Should().NotBeNullOrWhiteSpace();
         }
         all.Rows.Single(row => row.Id == ZeroGroupId).ExclusionReasons.Should().BeEmpty();
+        all.Rows.Single(row => row.Id == ZeroGroupId).ReportStatus.Should().Be("Not in report: group omitted from build");
         all.Rows.Single(row => row.Id == ExcludedId).ExclusionReasons.Select(reason => reason.Code)
             .Should().Contain("account:excluded");
         var latePay = all.Rows.Single(row => row.Id == MainId);
@@ -94,6 +100,63 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
         latePay.TransactionId.Should().Be("SCT100");
         latePay.Id.Should().Be(MainId);
         all.Rows.Single(row => row.Id == OtherDepartmentId).UcEarnEndDate.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Employee_details_use_the_grouping_from_a_build_made_before_account_was_recorded()
+    {
+        await SeedAsync();
+        await using var connection = new SqlConnection(fixture.ConnectionString);
+        // Older builds combined accounts and omitted every group whose dollars netted to zero.
+        await connection.ExecuteAsync("""
+            DELETE FROM [data].[ExpenseSummary] WHERE [Expenses] = 0;
+            UPDATE [data].[ExpenseSummary] SET [Account] = NULL;
+            """);
+
+        var service = CreateService();
+        var request = Request();
+        var report = (await service.GetEmployeeTransactionsAsync(Cycle(), request, CancellationToken.None)).Response!;
+        report.ReportFte.Should().Be(1.25m);
+        report.TotalAmount.Should().Be(168m);
+        report.TransactionCount.Should().Be(9);
+        report.Rows.Select(row => row.Id).Should().BeEquivalentTo(
+            new[] { MainId, ZeroAmountId, OtherDepartmentId, NegativeId, BonusId, FringeId, UnclassifiedEarnId, ZeroGroupId, ZeroGroupOffsetId });
+        await AssertCsvMatchesAsync(service, request, report);
+    }
+
+    [Fact]
+    public async Task Employee_details_and_export_keep_the_built_job_sfns_until_rebuild()
+    {
+        await SeedAsync();
+        await using var connection = new SqlConnection(fixture.ConnectionString);
+        await connection.ExecuteAsync("""
+            INSERT INTO [data].[StaffTypes] ([StaffTypeCode], [FteSfn]) VALUES ('SUPP', '242'), ('TECH', '243');
+            INSERT INTO [data].[Titles] ([TitleCode], [StaffTypeCode]) VALUES ('1111', 'SUPP');
+            UPDATE [data].[UcPathTransactions] SET [JobCode] = CASE [FinancialDepartment] WHEN 'D1' THEN '1111' ELSE '2222' END;
+            """);
+        await using var dataDb = fixture.CreateDataDbContext();
+        var builder = new AutoAssociationBuilder(dataDb, NullLogger<AutoAssociationBuilder>.Instance);
+        await builder.BuildAsync(Cycle(), CancellationToken.None);
+        var assignments = new JobCodeClassificationService(dataDb, Configuration());
+        foreach (var jobCode in new[] { "1111", "2222" })
+        {
+            (await assignments.AssignAsync(jobCode, "TECH", CancellationToken.None)).Should().Be(JobCodeAssignResult.Assigned);
+        }
+
+        var service = CreateService();
+        var request = Request();
+        var original = (await service.GetEmployeeTransactionsAsync(Cycle(), request, CancellationToken.None)).Response!;
+        original.Rows.Should().HaveCount(9).And.OnlyContain(row => row.FteSfn == (row.JobCode == "1111" ? "242" : null));
+        original.Rows.Single(row => row.Id == OtherDepartmentId).JobCode.Should().Be("2222");
+        original.ReportFte.Should().Be(1.55m);
+        await AssertCsvMatchesAsync(service, request, original);
+
+        await builder.BuildAsync(Cycle(), CancellationToken.None);
+        var rebuilt = (await service.GetEmployeeTransactionsAsync(Cycle(), request, CancellationToken.None)).Response!;
+        rebuilt.Rows.Select(row => row.Id).Should().Equal(original.Rows.Select(row => row.Id));
+        rebuilt.Rows.Should().OnlyContain(row => row.FteSfn == "243");
+        rebuilt.ReportFte.Should().Be(original.ReportFte);
+        await AssertCsvMatchesAsync(service, request, rebuilt);
     }
 
     [Theory]
@@ -146,7 +209,7 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
     [InlineData("SCT100", 2)]
     [InlineData("2024-09-15", 1)]
     [InlineData("2025-09-30", 1)]
-    [InlineData("E1", 7)]
+    [InlineData("E1", 9)]
     [InlineData("no match %_[]", 0)]
     public async Task Employee_search_covers_new_fields_preserves_header_and_exports_only_matches(string search, int matches)
     {
@@ -154,8 +217,8 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
         var service = CreateService();
         var request = Request() with { Search = search, PageSize = 1 };
         var response = (await service.GetEmployeeTransactionsAsync(Cycle(), request, CancellationToken.None)).Response!;
-        response.ReportFte.Should().Be(1.25m);
-        response.TransactionCount.Should().Be(7);
+        response.ReportFte.Should().Be(1.55m);
+        response.TransactionCount.Should().Be(9);
         response.TotalAmount.Should().Be(168m);
         response.MatchingCount.Should().Be(matches);
         response.Rows.Should().HaveCount(Math.Min(1, matches));
@@ -216,7 +279,7 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
         });
         await appDb.SaveChangesAsync();
         var builder = new AutoAssociationBuilder(dataDb, NullLogger<AutoAssociationBuilder>.Instance);
-        var workflow = new WorkflowService(appDb, dataDb, new FakeOrgRReviewSeeder(), builder);
+        var workflow = new WorkflowService(appDb, dataDb, new FakeOrgRReviewSeeder(), builder, new FakeJobCodeClassificationService());
         var service = new ExpenseReviewService(dataDb, Configuration());
         var details = new ExpenseReviewController(service, new ConfirmedCycleProvider(appDb))
         {
@@ -226,7 +289,7 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
         var before = (await details.EmployeeTransactions("E1", query, CancellationToken.None))
             .Should().BeOfType<OkObjectResult>().Subject;
         before.Value.Should().BeOfType<ExpenseReviewEmployeeTransactionsResponse>()
-            .Which.ReportFte.Should().Be(1.25m);
+            .Which.ReportFte.Should().Be(1.55m);
         var classifications = new SegmentClassificationsController(dataDb,
             new RecordingExpenseReviewFilterCacheInvalidator(), workflow)
         {
@@ -260,7 +323,7 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
         var rebuilt = (await details.EmployeeTransactions("E1", query, CancellationToken.None))
             .Should().BeOfType<OkObjectResult>().Subject.Value
             .Should().BeOfType<ExpenseReviewEmployeeTransactionsResponse>().Subject;
-        rebuilt.ReportFte.Should().Be(include ? 1.95m : 0m);
+        rebuilt.ReportFte.Should().Be(include ? 2.25m : 0m);
         rebuilt.Rows.Should().NotBeEmpty();
         rebuilt.Rows.Sum(row => row.ReportFteContribution).Should().Be(rebuilt.ReportFte);
         (await details.EmployeeTransactionsCsv("E1", query, CancellationToken.None)).Should().BeOfType<EmptyResult>();
@@ -357,6 +420,29 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
         new Dictionary<string, string?> { ["ConnectionStrings:DataConnection"] = fixture.ConnectionString }).Build();
     private ExpenseReviewService CreateService() => new(fixture.CreateDataDbContext(), Configuration());
 
+    private static async Task AssertCsvMatchesAsync(ExpenseReviewService service, ExpenseReviewEmployeeTransactionsRequest request,
+        ExpenseReviewEmployeeTransactionsResponse report)
+    {
+        await using var output = new MemoryStream();
+        await service.WriteEmployeeTransactionsCsvAsync(Cycle(), request, report, output, CancellationToken.None);
+        output.Position = 0;
+        using var csv = new CsvHelper.CsvReader(new StreamReader(output), CultureInfo.InvariantCulture);
+        await csv.ReadAsync();
+        csv.ReadHeader();
+        foreach (var row in report.Rows)
+        {
+            (await csv.ReadAsync()).Should().BeTrue();
+            csv.GetField("Labor transaction ID").Should().Be(row.Id);
+            csv.GetField("FTE SFN").Should().Be(row.FteSfn ?? "");
+            row.Amount.Should().Be(csv.GetField<decimal>("Amount"));
+            csv.GetField<decimal>("Report FTE").Should().Be(report.ReportFte);
+            row.ReportFteContribution.Should().Be(csv.GetField<decimal>("Report FTE contribution"));
+        }
+        (await csv.ReadAsync()).Should().BeFalse();
+        report.Rows.Sum(row => row.ReportFteContribution).Should().Be(report.ReportFte);
+        report.Rows.Sum(row => row.Amount).Should().Be(report.TotalAmount);
+    }
+
     private async Task SeedAsync()
     {
         await fixture.ClearDataTablesAsync();
@@ -366,7 +452,7 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
             INSERT INTO [data].[Sfns] ([Sfn], [Label]) VALUES ('201', 'Hatch');
             INSERT INTO [data].[SegmentClassifications] ([SegmentType], [Code], [IncludeInReport], [Sfn]) VALUES
                 ('FinancialDepartment', 'D1', 1, NULL), ('FinancialDepartment', 'D2', 1, NULL),
-                ('Fund', 'F1', 1, '201'), ('Account', 'A1', 1, NULL), ('Account', 'A2', 0, NULL),
+                ('Fund', 'F1', 1, '201'), ('Account', 'A1', 1, NULL), ('Account', 'A2', 0, NULL), ('Account', 'A3', 1, NULL),
                 ('Activity', 'AC1', 1, NULL), ('Purpose', 'P1', 1, NULL),
                 ('Ern', 'REG', 1, NULL), ('Ern', 'BON', 0, NULL);
             INSERT INTO [data].[OrgRs] ([Code]) VALUES ('AAAA'), ('BBBB');
@@ -387,6 +473,9 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
                 ('PJ600_6_0_E1_0_XXX_RUN',  '3310', 'F1', 'D1', 'D1', 'A1', 'P1', NULL, 'PR1', 'AC1', 'XXX', 'E1', 'POS1', 0, 5, 0, '2024-11-15', '2024-11-01', 'F', 2025, '5', 0, 0, 0),
                 ('SCT700_7_0_E1_0_REG_RUN', '3310', 'F1', 'D1', 'D1', 'A1', 'P1', NULL, 'ZERO', 'AC1', 'REG', 'E1', 'POS1', 20, 20, 0.3, '2024-11-15', NULL, 'S', 2025, '5', 0, 0, 0),
                 ('SCT701_8_0_E1_0_REG_RUN', '3310', 'F1', 'D1', 'D1', 'A1', 'P1', NULL, 'ZERO', 'AC1', 'REG', 'E1', 'POS1', 0, -20, 0, '2024-11-15', NULL, 'S', 2025, '5', 0, 0, 0),
+                -- This included account shares all other summary dimensions with A1 on PR1. Its dollars and FTE both cancel.
+                ('SCT702_7_0_E1_0_REG_RUN', '3310', 'F1', 'D1', 'D1', 'A3', 'P1', NULL, 'PR1', 'AC1', 'REG', 'E1', 'POS1', 10, 10, 0.1, '2024-11-15', NULL, 'S', 2025, '5', 0, 0, 0),
+                ('SCT703_8_0_E1_0_REG_RUN', '3310', 'F1', 'D1', 'D1', 'A3', 'P1', NULL, 'PR1', 'AC1', 'REG', 'E1', 'POS1', -10, -10, -0.1, '2024-11-15', NULL, 'S', 2025, '5', 0, 0, 0),
                 ('PJ800_9_0_E1_0_REG_RUN',  '3310', 'F1', 'D1', 'D1', 'A2', 'P1', NULL, 'PR1', 'AC1', 'REG', 'E1', 'POS1', 25, 25, 2, '2024-11-15', NULL, 'S', 2025, '5', 0, 0, 0),
                 ('PJ900_10_0_E1_0_UNC_RUN', '3310', 'F1', 'D1', 'D1', 'A1', 'P1', NULL, 'PR1', 'AC1', 'UNC', 'E1', 'POS1', 3, 3, 0.8, '2024-11-15', NULL, 'S', 2025, '5', 0, 0, 0),
                 ('PJBEFORE_1_0_E1_0_REG_RUN', '3310', 'F1', 'D1', 'D1', 'A1', 'P1', NULL, 'PR1', 'AC1', 'REG', 'E1', 'POS1', 400, 400, 4, '2024-09-30', '2024-10-01', 'S', 2025, '3', 0, 0, 0),

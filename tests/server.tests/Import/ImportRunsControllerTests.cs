@@ -11,6 +11,7 @@ using System.Security.Claims;
 using Server.Tests.AutoAssociations;
 using Server.Tests.OrgRReview;
 using Server.Workflow;
+using Server.Tests.JobCodeClassifications;
 
 namespace Server.Tests.Import;
 
@@ -64,7 +65,7 @@ public class ImportRunsControllerTests
             new FakeStageProvider(),
             starter,
             new FakeReadinessCheck(blockingIssue),
-            new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder()));
+            new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService()));
         controller.ControllerContext = new ControllerContext
         {
             HttpContext = new DefaultHttpContext
@@ -92,11 +93,11 @@ public class ImportRunsControllerTests
         dto.Status.Should().Be(ImportRunStatus.Running);
         dto.CycleStart.Should().Be(new DateOnly(2024, 10, 1));
         dto.CycleEnd.Should().Be(new DateOnly(2025, 9, 30));
-        dto.Stages.Should().HaveCount(13);
+        dto.Stages.Should().HaveCount(14);
         dto.Stages.Should().OnlyContain(s => s.Status == ImportStageStatus.Pending);
         dto.Stages.Select(s => s.Name).Should().ContainInOrder(ImportStageNames.All);
         starter.StartedRunIds.Should().Equal(dto.Id);
-        (await db.ImportRuns.Include(r => r.Stages).SingleAsync()).Stages.Should().HaveCount(13);
+        (await db.ImportRuns.Include(r => r.Stages).SingleAsync()).Stages.Should().HaveCount(14);
     }
 
     [Fact]
@@ -163,7 +164,7 @@ public class ImportRunsControllerTests
         await using var db = TestDbContextFactory.CreateInMemory();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
         await SeedWorkflowRunAsync(db);
-        var workflowService = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder());
+        var workflowService = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService());
         await workflowService.SetStageStatusAsync(
             WorkflowStageIds.ProjectIdentification,
             WorkflowStageStatus.Complete,

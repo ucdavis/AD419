@@ -9,6 +9,7 @@ using Server.Models.SegmentClassifications;
 using Server.Models.Workflow;
 using Server.Tests.AutoAssociations;
 using Server.Tests.Helpers;
+using Server.Tests.JobCodeClassifications;
 using Server.Tests.OrgRReview;
 using Server.Workflow;
 
@@ -153,7 +154,8 @@ public partial class SegmentClassificationsControllerTests
         using (var requestApp = new AppDbContext(requestAppOptions.Options))
         using (var requestData = new DataDbContext(requestDataOptions.Options))
         {
-            var workflow = new WorkflowService(requestApp, requestData, new FakeOrgRReviewSeeder(), builder);
+            var workflow = new WorkflowService(requestApp, requestData, new FakeOrgRReviewSeeder(),
+                builder, new FakeJobCodeClassificationService());
             var invalidator = new RecordingExpenseReviewFilterCacheInvalidator();
             var controller = CreateController(requestData, invalidator, workflow);
             Func<Task> update = () => controller.UpdateClassification(
@@ -175,7 +177,8 @@ public partial class SegmentClassificationsControllerTests
         using (var verificationData = new DataDbContext(dataOptions))
         {
             (await verificationData.SegmentClassifications.SingleAsync()).IncludeInReport.Should().BeTrue();
-            var workflow = new WorkflowService(verificationApp, verificationData, new FakeOrgRReviewSeeder(), builder);
+            var workflow = new WorkflowService(verificationApp, verificationData, new FakeOrgRReviewSeeder(),
+                builder, new FakeJobCodeClassificationService());
             var afterFailure = await workflow.GetSnapshotAsync(TestUser, CancellationToken.None);
             if (failure == "classification-save") AssertClassificationReopened(before, afterFailure);
             else afterFailure.Should().BeEquivalentTo(before);
@@ -184,7 +187,8 @@ public partial class SegmentClassificationsControllerTests
         using (var retryApp = new AppDbContext(appOptions))
         using (var retryData = new DataDbContext(dataOptions))
         {
-            var workflow = new WorkflowService(retryApp, retryData, new FakeOrgRReviewSeeder(), builder);
+            var workflow = new WorkflowService(retryApp, retryData, new FakeOrgRReviewSeeder(),
+                builder, new FakeJobCodeClassificationService());
             var result = await CreateController(retryData, workflowService: workflow).UpdateClassification(
                 new UpdateClassificationRequest(type.ToString(), "TEST", false, null), CancellationToken.None);
             result.Should().BeOfType<NoContentResult>();
@@ -195,7 +199,8 @@ public partial class SegmentClassificationsControllerTests
         using (var verificationData = new DataDbContext(dataOptions))
         {
             (await verificationData.SegmentClassifications.SingleAsync()).IncludeInReport.Should().BeFalse();
-            var workflow = new WorkflowService(verificationApp, verificationData, new FakeOrgRReviewSeeder(), builder);
+            var workflow = new WorkflowService(verificationApp, verificationData, new FakeOrgRReviewSeeder(),
+                builder, new FakeJobCodeClassificationService());
             AssertClassificationReopened(before, await workflow.GetSnapshotAsync(TestUser, CancellationToken.None));
         }
     }
@@ -203,7 +208,8 @@ public partial class SegmentClassificationsControllerTests
     private static async Task<WorkflowService> CompleteClassificationWorkflowAsync(
         AppDbContext workflowDb, DataDbContext dataDb, FakeAutoAssociationBuilder builder)
     {
-        var workflow = new WorkflowService(workflowDb, dataDb, new FakeOrgRReviewSeeder(), builder);
+        var workflow = new WorkflowService(workflowDb, dataDb, new FakeOrgRReviewSeeder(),
+            builder, new FakeJobCodeClassificationService());
         foreach (var stage in WorkflowStages.All.Where(stage => stage.IsRequired))
         {
             var result = await workflow.SetStageStatusAsync(stage.Id, WorkflowStageStatus.Complete, TestUser, CancellationToken.None);

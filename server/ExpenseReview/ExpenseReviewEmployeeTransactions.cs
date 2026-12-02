@@ -100,11 +100,13 @@ public sealed partial class ExpenseReviewService
                 -- are not a verified document-type mapping.
                 CAST(NULL AS NVARCHAR(1)) AS [DocumentType], CAST(NULL AS NVARCHAR(1)) AS [JournalReference],
                 u.[Entity], u.[FinancialDepartment], u.[Fund], u.[Account], u.[Project], u.[Purpose], u.[Program], u.[Activity],
-                o.[OrgR], m.[Sfn] AS [ExpenseSfn], incl.[FteSfn], membership.[ReportIncluded],
-                CASE WHEN membership.[ReportIncluded] = 1 AND incl.[ErnIncludeInReport] = 1
+                o.[OrgR], m.[Sfn] AS [ExpenseSfn],
+                CASE WHEN e.[ExpenseId] IS NULL THEN incl.[FteSfn] ELSE e.[FteSfn] END AS [FteSfn],
+                CAST(CASE WHEN e.[ExpenseId] IS NULL THEN 0 ELSE 1 END AS BIT) AS [ReportIncluded],
+                CASE WHEN e.[ExpenseId] IS NOT NULL AND incl.[ErnIncludeInReport] = 1
                      THEN u.[CalculatedFte] ELSE CAST(0 AS DECIMAL(9, 6)) END AS [ReportFteContribution],
                 CASE WHEN COALESCE(m.[Included], 0) = 0 THEN N'Not in report: excluded transaction'
-                     WHEN membership.[ReportIncluded] = 0 THEN N'Not in report: group nets to $0'
+                     WHEN e.[ExpenseId] IS NULL THEN N'Not in report: group omitted from build'
                      WHEN COALESCE(incl.[ErnIncludeInReport], 0) = 0 THEN N'FTE not counted: earnings code'
                      ELSE N'Report row' END AS [ReportStatus],
                 (SELECT r.[Code], r.[Label], 1 AS [RowCount], COALESCE(m.[Amount], 0) AS [Amount]
@@ -115,18 +117,13 @@ public sealed partial class ExpenseReviewService
             JOIN [data].[UcPathTransactions] u ON u.[LaborTransactionId] = m.[LaborTransactionId]
             JOIN [data].[v_TransactionInclusion] incl ON incl.[Source] = N'UCPath' AND incl.[LaborTransactionId] = u.[LaborTransactionId]
             LEFT JOIN [data].[v_TransactionOrgR] o ON o.[Source] = N'UCPath' AND o.[LaborTransactionId] = u.[LaborTransactionId]
-            CROSS APPLY
-            (
-                -- Match exactly the BuildAutoAssociations summary grain, including nullable fields.
-                -- Account/purpose/program do not split a summary. Individual $0 rows still belong.
-                SELECT CAST(CASE WHEN m.[Included] = 1 AND EXISTS
-                (
-                    SELECT 1 FROM [data].[ExpenseSummary] e
-                    WHERE e.[Source] = N'UCPath' AND e.[EmployeeId] = u.[EmployeeId]
-                      AND {{SummaryMembershipSql()}}
-                ) THEN 1 ELSE 0 END AS BIT) AS [ReportIncluded]
-            ) membership
-            WHERE @scope = 'all' OR membership.[ReportIncluded] = 1;
+            -- Employee and job code determine the built FTE SFN. The live assignment may have changed since.
+            LEFT JOIN [data].[ExpenseSummary] e ON m.[Included] = 1 AND e.[Source] = N'UCPath'
+              AND e.[EmployeeId] = u.[EmployeeId]
+              -- Builds made before account joined the grouping have NULL here for every summary row.
+              AND (e.[Account] = u.[Account] OR e.[Account] IS NULL)
+              AND {{SummaryMembershipSql()}}
+            WHERE @scope = 'all' OR e.[ExpenseId] IS NOT NULL;
 
             {{(export ? "" : "SELECT COUNT(*) AS [TotalCount], COALESCE(SUM([Amount]), 0) AS [TotalAmount] FROM #Details;")}}
             {{DetailSearchSql(employee: true)}}
@@ -143,7 +140,7 @@ public sealed partial class ExpenseReviewService
             ("OrgR", "o.[OrgR]"), ("Entity", "u.[Entity]"), ("Project", "u.[Project]"),
             ("Activity", "u.[Activity]"), ("Fund", "u.[Fund]"), ("FinancialDepartment", "u.[FinancialDepartment]"),
             ("EmployeeName", "u.[EmployeeName]"), ("JobCode", "u.[JobCode]"),
-            ("ExpenseSfn", "m.[Sfn]"), ("FteSfn", "incl.[FteSfn]"),
+            ("ExpenseSfn", "m.[Sfn]"),
         };
         return string.Join("\n AND ", fields.Select(field =>
             $"(e.[{field.Summary}] = {field.Transaction} OR (e.[{field.Summary}] IS NULL AND {field.Transaction} IS NULL))"));
