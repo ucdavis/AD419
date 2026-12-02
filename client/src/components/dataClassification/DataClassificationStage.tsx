@@ -18,7 +18,7 @@ import {
 } from '@/queries/jobCodeClassifications.ts';
 import { apiErrorMessage } from '@/queries/orgr.ts';
 import {
-  UPDATE_SEGMENT_CLASSIFICATION_MUTATION_KEY,
+  SEGMENT_CLASSIFICATION_MUTATION_KEY,
   segmentClassificationsQueryOptions,
   type SegmentClassification,
   type SegmentType,
@@ -49,26 +49,20 @@ export function DataClassificationStage({
 }: {
   status: WorkflowStageStatus;
 }) {
-  const { data: segments = [], isLoading } = useQuery(
-    segmentClassificationsQueryOptions()
-  );
+  const segmentsQuery = useQuery(segmentClassificationsQueryOptions());
+  const segments = segmentsQuery.data ?? [];
   const jobCodesQuery = useQuery(jobCodeClassificationsQueryOptions());
   const updateClassification = useUpdateSegmentClassification();
   const assignJobCode = useAssignJobCode();
-  const pendingSegmentUpdates = useIsMutating({
-    mutationKey: UPDATE_SEGMENT_CLASSIFICATION_MUTATION_KEY,
-  });
-  const pendingJobCodeUpdates = useIsMutating({
-    mutationKey: ASSIGN_JOB_CODE_MUTATION_KEY,
-  });
+  const segmentEditOrCompletionPending = useIsMutating({
+    mutationKey: SEGMENT_CLASSIFICATION_MUTATION_KEY,
+  }) > 0;
   // Job codes with a save still running; their dropdowns are locked.
   const savingJobCodes = useMutationState({
     filters: { mutationKey: ASSIGN_JOB_CODE_MUTATION_KEY, status: 'pending' },
     select: (mutation) =>
       (mutation.state.variables as AssignJobCodeInput).jobCode,
   });
-  const pendingClassificationUpdates =
-    pendingSegmentUpdates + pendingJobCodeUpdates;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [activeType, setActiveType] = useState<
@@ -77,6 +71,7 @@ export function DataClassificationStage({
   const continueMutation = useMutation({
     mutationFn: () =>
       updateWorkflowStageStatus('data-classification', 'Complete'),
+    mutationKey: SEGMENT_CLASSIFICATION_MUTATION_KEY,
     onSuccess: (snapshot) => {
       queryClient.setQueryData(WORKFLOW_SNAPSHOT_KEY, snapshot);
       void navigate({
@@ -86,7 +81,7 @@ export function DataClassificationStage({
     },
   });
 
-  if (isLoading) {
+  if (segmentsQuery.isPending) {
     return <p>Loading segments...</p>;
   }
 
@@ -103,14 +98,15 @@ export function DataClassificationStage({
     });
   };
 
-  // Job codes that need a line block the stage like unclassified segments
-  // do. Until they have loaded there is nothing to judge by, so the gate
-  // stays closed, including when the request fails.
   const jobCodes = jobCodesQuery.data;
   const blockingJobCodes = jobCodes ? blockingJobCodeCount(jobCodes.rows) : 0;
-  const jobCodesReady = jobCodes !== undefined && !jobCodesQuery.isError;
   const gateOpen =
-    allClassified(segments) && jobCodesReady && blockingJobCodes === 0;
+    segmentsQuery.isSuccess &&
+    allClassified(segments) &&
+    jobCodesQuery.isSuccess &&
+    blockingJobCodes === 0;
+  const editsPending = segmentEditOrCompletionPending || savingJobCodes.length > 0;
+  const refreshPending = segmentsQuery.isFetching || jobCodesQuery.isFetching;
   const isComplete = status === 'Complete';
   const isJobCodeTab = activeType === JOB_CODE_TAB;
   const activeTab =
@@ -128,8 +124,30 @@ export function DataClassificationStage({
         included or excluded from the AD419 report.
       </p>
 
-      {/* Shown on every tab: job codes gate Continue, so a failed load must
-          not hide behind the Job Code tab. */}
+      {isComplete && !isJobCodeTab ? (
+        <p className="alert alert-info" role="note">
+          Changing a classification reopens this step and the later review
+          steps, and clears the built auto-associations report. Complete the
+          reviews again to rebuild it.
+        </p>
+      ) : null}
+      {segmentsQuery.isError ? (
+        <div className="alert alert-error" role="alert">
+          <span>
+            {apiErrorMessage(segmentsQuery.error, 'Could not load classifications.')}
+          </span>
+        </div>
+      ) : null}
+      {updateClassification.isError ? (
+        <div className="alert alert-error" role="alert">
+          <span>
+            {apiErrorMessage(
+              updateClassification.error,
+              'Could not save the classification.'
+            )}
+          </span>
+        </div>
+      ) : null}
       {jobCodesQuery.isError ? (
         <div className="alert alert-error" role="alert">
           <span>
@@ -197,6 +215,7 @@ export function DataClassificationStage({
           {jobCodesQuery.isError ? null : jobCodes ? (
             <JobCodeTab
               data={jobCodes}
+              disabled={segmentEditOrCompletionPending}
               onAssign={(jobCode, staffTypeCode) =>
                 assignJobCode.mutate({ jobCode, staffTypeCode })
               }
@@ -209,6 +228,7 @@ export function DataClassificationStage({
       ) : (
         <SegmentGrid
           classificationHeader={activeTab.classificationHeader}
+          disabled={segmentsQuery.isError || editsPending}
           onClassify={handleClassify}
           segments={tabSegments}
           segmentType={activeType}
@@ -227,18 +247,18 @@ export function DataClassificationStage({
         <span className={gateOpen ? 'text-success' : 'text-warning'}>
           {gateOpen
             ? 'All segments classified.'
-            : jobCodesQuery.isError
-              ? 'Job codes could not be loaded.'
-              : jobCodes === undefined
-                ? 'Checking job codes...'
-                : 'Unclassified rows must be set before the next step.'}
+            : segmentsQuery.isError
+              ? 'Classifications could not be loaded.'
+              : jobCodesQuery.isError
+                ? 'Job codes could not be loaded.'
+                : jobCodes === undefined
+                  ? 'Checking job codes...'
+                  : 'Unclassified rows must be set before the next step.'}
         </span>
-        {isComplete ? null : gateOpen ? (
+        {isComplete ? null : (
           <button
             className="btn btn-primary"
-            disabled={
-              continueMutation.isPending || pendingClassificationUpdates > 0
-            }
+            disabled={!gateOpen || editsPending || refreshPending}
             onClick={() => continueMutation.mutate()}
             type="button"
           >
@@ -246,18 +266,15 @@ export function DataClassificationStage({
               ? 'Continuing...'
               : 'Continue to Expense Review'}
           </button>
-        ) : (
-          <button className="btn btn-primary" disabled type="button">
-            Continue to Expense Review
-          </button>
         )}
       </div>
       {continueMutation.isError ? (
         <div className="alert alert-error" role="alert">
           <span>
-            {continueMutation.error instanceof Error
-              ? continueMutation.error.message
-              : 'Could not update the workflow stage.'}
+            {apiErrorMessage(
+              continueMutation.error,
+              'Could not update the workflow stage.'
+            )}
           </span>
         </div>
       ) : null}

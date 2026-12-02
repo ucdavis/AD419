@@ -30,14 +30,14 @@ function optionLabel(option: StaffTypeOption): string {
 }
 
 function JobSfnSelect({
+  disabled,
   onAssign,
   row,
-  saving,
   staffTypes,
 }: {
+  disabled: boolean;
   onAssign: (jobCode: string, staffTypeCode: string) => void;
   row: JobCodeClassification;
-  saving: boolean;
   staffTypes: StaffTypeOption[];
 }) {
   // A staff type that is not offered (no line, or no longer in the list)
@@ -49,9 +49,7 @@ function JobSfnSelect({
     <select
       aria-label={`Job SFN for ${row.jobCode}`}
       className="select select-xs select-bordered"
-      // Each pick is its own request. Locked while one is running so a
-      // second pick cannot finish first and then be overwritten by it.
-      disabled={saving}
+      disabled={disabled}
       onChange={(event) => {
         if (event.target.value !== '') {
           onAssign(row.jobCode, event.target.value);
@@ -74,10 +72,12 @@ function JobSfnSelect({
 
 export function JobCodeTab({
   data,
+  disabled = false,
   onAssign,
   savingJobCodes = [],
 }: {
   data: JobCodeClassifications;
+  disabled?: boolean;
   onAssign: (jobCode: string, staffTypeCode: string) => void;
   savingJobCodes?: string[];
 }) {
@@ -98,9 +98,9 @@ export function JobCodeTab({
       accessorFn: (row) => row.fteSfn ?? '',
       cell: ({ row }) => (
         <JobSfnSelect
+          disabled={disabled || savingJobCodes.includes(row.original.jobCode)}
           onAssign={onAssign}
           row={row.original}
-          saving={savingJobCodes.includes(row.original.jobCode)}
           staffTypes={data.staffTypes}
         />
       ),
