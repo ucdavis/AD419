@@ -18,7 +18,8 @@ public interface IWorkflowService
         string stageId,
         string status,
         ClaimsPrincipal user,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        bool discardManualAssociations = false);
 
     Task ResetFromStageAsync(
         string stageId,

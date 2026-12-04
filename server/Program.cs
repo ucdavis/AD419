@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Server.AssociationsApp;
 using Server.Assistant;
 using Server.AutoAssociations;
 using Server.Authorization;
@@ -88,6 +89,13 @@ builder.Services.AddSingleton<StageDocumentationConfiguration>();
 builder.Services.AddScoped<IOrgRReviewSeeder, OrgRReviewSeeder>();
 builder.Services.AddScoped<IAutoAssociationBuilder, AutoAssociationBuilder>();
 builder.Services.AddScoped<IAutoAssociationReportService, AutoAssociationReportService>();
+// Not validated at startup: a missing setting must only fail the write to the
+// Associations app, with a message on the stage, not stop the app.
+builder.Services.Configure<AssociationsAppOptions>(builder.Configuration.GetSection(AssociationsAppOptions.SectionName));
+builder.Services.AddSingleton<AssociationsAppWriteLock>();
+builder.Services.AddScoped<IAssociationsAppSource, AssociationsAppSource>();
+builder.Services.AddScoped<IAssociationsAppStore, LinkedServerAssociationsAppStore>();
+builder.Services.AddScoped<IAssociationsAppWriter, AssociationsAppWriter>();
 builder.Services.AddScoped<IJobCodeClassificationService, JobCodeClassificationService>();
 builder.Services.AddScoped<ImportRunOrchestrator>();
 builder.Services.AddSingleton<IImportRunStarter, ImportRunStarter>();

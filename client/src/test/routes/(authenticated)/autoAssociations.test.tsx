@@ -39,9 +39,45 @@ const build = {
   summaryRows: 9,
 };
 
-function mockApi(options: { completeFails?: boolean; failingReport?: boolean; hasBuild: boolean; }) {
+const lastWrite = {
+  associationFteTotal: 1.5,
+  associationRows: 11,
+  associationTotal: 900,
+  byName: 'Shannon Taylor',
+  completedAt: '2026-11-20T18:30:00Z',
+  expenseFteTotal: 3.25,
+  expenseRows: 9,
+  expenseTotal: 1500,
+  kind: 'Confirm',
+  manualAssociationsDiscarded: 0,
+  projectRows: 7,
+  projXOrgRRows: 8,
+};
+
+interface MockOptions {
+  completeFails?: boolean;
+  // Text of a 409 from the write to the Associations app.
+  completeWriteError?: string;
+  failingReport?: boolean;
+  hasBuild: boolean;
+  // Holds the PUT open until the test resolves it.
+  holdComplete?: Promise<void>;
+  lastWrite?: typeof lastWrite | null;
+  manualAssociationCount?: number;
+  // The server asks for confirmation with this count when the flag is missing.
+  serverRequiresConfirmation?: number;
+}
+
+function mockApi(options: MockOptions) {
   let snapshot = createWorkflowSnapshot(completedUpstream);
+  const completeBodies: Array<{ discardManualAssociations?: boolean; status: string }> = [];
   server.use(
+    http.get('/api/associationsapp/status', () =>
+      HttpResponse.json({
+        lastWrite: options.lastWrite ?? null,
+        manualAssociationCount: options.manualAssociationCount ?? 0,
+      })
+    ),
     http.get('/api/user/me', () => HttpResponse.json(mockUser)),
     http.get('/api/workflow/snapshot', () =>
       HttpResponse.json(snapshot)
@@ -258,14 +294,33 @@ function mockApi(options: { completeFails?: boolean; failingReport?: boolean; ha
         ])
       )
     ),
-    http.put('/api/workflow/stages/auto-associations', () => {
+    http.put('/api/workflow/stages/auto-associations', async ({ request }) => {
+      const body = (await request.json()) as { discardManualAssociations?: boolean; status: string };
+      completeBodies.push(body);
+      if (options.holdComplete) {
+        await options.holdComplete;
+      }
       if (options.completeFails) {
         return HttpResponse.text('The workflow stage cannot be updated in its current state.', { status: 400 });
       }
-      snapshot = createWorkflowSnapshot({ ...completedUpstream, 'auto-associations': 'Complete' });
+      if (options.completeWriteError) {
+        return HttpResponse.text(options.completeWriteError, { status: 409 });
+      }
+      if (options.serverRequiresConfirmation && !body.discardManualAssociations) {
+        return HttpResponse.json(
+          { code: 'ManualAssociationsConfirmationRequired', manualAssociationCount: options.serverRequiresConfirmation },
+          { status: 409 }
+        );
+      }
+      snapshot = createWorkflowSnapshot({
+        ...completedUpstream,
+        'auto-associations': 'Complete',
+        'manual-associations': 'InProgress',
+      });
       return HttpResponse.json(snapshot);
     })
   );
+  return { completeBodies };
 }
 
 describe('Auto-Associations stage', () => {
@@ -280,7 +335,7 @@ describe('Auto-Associations stage', () => {
         )
       ).toBeInTheDocument();
       expect(
-        screen.getByRole('button', { name: /Continue to Manual Associations/ })
+        screen.getByRole('button', { name: /Confirm and write to Associations app/ })
       ).toBeDisabled();
       expect(screen.queryByRole('tab')).not.toBeInTheDocument();
     } finally {
@@ -288,7 +343,7 @@ describe('Auto-Associations stage', () => {
     }
   });
 
-  it('renders the report tabs from a build and continues to Manual Associations', async () => {
+  it('renders the report tabs from a build and continues to Manual Associations after the write', async () => {
     mockApi({ hasBuild: true });
     const user = userEvent.setup();
     const { cleanup, router } = renderRoute({ initialPath: '/workflow/auto-associations' });
@@ -319,7 +374,7 @@ describe('Auto-Associations stage', () => {
       await user.click(screen.getByRole('tab', { name: /Under \$100/ }));
       expect(await screen.findByText('Small grant')).toBeInTheDocument();
 
-      const continueButton = screen.getByRole('button', { name: /Continue to Manual Associations/ });
+      const continueButton = screen.getByRole('button', { name: /Confirm and write to Associations app/ });
       expect(continueButton).toBeEnabled();
       await user.click(continueButton);
       await waitFor(() =>
@@ -337,7 +392,7 @@ describe('Auto-Associations stage', () => {
 
     try {
       await screen.findByRole('tab', { name: /204/ });
-      await user.click(screen.getByRole('button', { name: /Continue to Manual Associations/ }));
+      await user.click(screen.getByRole('button', { name: /Confirm and write to Associations app/ }));
       const alerts = await screen.findAllByRole('alert');
       expect(
         alerts.some((el) => el.textContent?.includes('The workflow stage cannot be updated in its current state.'))
@@ -580,7 +635,7 @@ describe('Auto-Associations stage', () => {
       expect(running).toBeDisabled();
       expect(rebuildRequests).toBe(1);
       // The previous build would let the stage complete before the new one is seen.
-      const continueButton = screen.getByRole('button', { name: 'Continue to Manual Associations' });
+      const continueButton = screen.getByRole('button', { name: 'Confirm and write to Associations app' });
       expect(continueButton).toBeDisabled();
 
       rebuildRequest.resolve();
@@ -648,9 +703,9 @@ describe('Auto-Associations stage', () => {
 
     try {
       const rebuild = await screen.findByRole('button', { name: 'Rebuild auto-associations' });
-      await user.click(screen.getByRole('button', { name: 'Continue to Manual Associations' }));
+      await user.click(screen.getByRole('button', { name: 'Confirm and write to Associations app' }));
 
-      await screen.findByRole('button', { name: 'Continuing...' });
+      await screen.findByRole('button', { name: 'Writing to Associations app...' });
       expect(rebuild).toBeDisabled();
 
       completeRequest.resolve();
@@ -708,6 +763,145 @@ describe('Auto-Associations stage', () => {
       await user.click(screen.getByRole('tab', { name: '220' }));
       const alerts = await screen.findAllByRole('alert');
       expect(alerts.some((el) => el.textContent?.includes('boom'))).toBe(true);
+    } finally {
+      cleanup();
+    }
+  });
+  it('shows progress and disables the button while the write runs', async () => {
+    const hold = deferred();
+    mockApi({ hasBuild: true, holdComplete: hold.promise });
+    const user = userEvent.setup();
+    const { cleanup, router } = renderRoute({ initialPath: '/workflow/auto-associations' });
+
+    try {
+      await screen.findByRole('tab', { name: /204/ });
+      await user.click(screen.getByRole('button', { name: 'Confirm and write to Associations app' }));
+
+      const pending = await screen.findByRole('button', { name: 'Writing to Associations app...' });
+      expect(pending).toBeDisabled();
+
+      hold.resolve();
+      await waitFor(() =>
+        expect(router.state.location.pathname).toBe('/workflow/manual-associations')
+      );
+    } finally {
+      hold.resolve();
+      cleanup();
+    }
+  });
+
+  it('shows the server message when the write fails and stays on the stage', async () => {
+    mockApi({
+      completeWriteError: 'Row count mismatch for Associations: expected 10, found 9.',
+      hasBuild: true,
+    });
+    const user = userEvent.setup();
+    const { cleanup, router } = renderRoute({ initialPath: '/workflow/auto-associations' });
+
+    try {
+      await screen.findByRole('tab', { name: /204/ });
+      await user.click(screen.getByRole('button', { name: 'Confirm and write to Associations app' }));
+
+      const alerts = await screen.findAllByRole('alert');
+      expect(
+        alerts.some((el) => el.textContent?.includes('Row count mismatch for Associations: expected 10, found 9.'))
+      ).toBe(true);
+      expect(router.state.location.pathname).toBe('/workflow/auto-associations');
+      expect(screen.getByRole('button', { name: 'Confirm and write to Associations app' })).toBeEnabled();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('asks before discarding manual associations', async () => {
+    const { completeBodies } = mockApi({ hasBuild: true, lastWrite, manualAssociationCount: 12 });
+    const user = userEvent.setup();
+    const { cleanup, router } = renderRoute({ initialPath: '/workflow/auto-associations' });
+
+    try {
+      await screen.findByRole('tab', { name: /204/ });
+      await screen.findByText(/Last written to the Associations app/);
+      await user.click(screen.getByRole('button', { name: 'Confirm and write to Associations app' }));
+
+      expect(await screen.findByText(/permanently remove 12 manual associations/)).toBeInTheDocument();
+      expect(completeBodies).toHaveLength(0);
+
+      await user.click(screen.getByRole('button', { name: 'Discard and write' }));
+      await waitFor(() =>
+        expect(router.state.location.pathname).toBe('/workflow/manual-associations')
+      );
+      expect(completeBodies).toEqual([{ discardManualAssociations: true, status: 'Complete' }]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('sends nothing when the discard dialog is cancelled', async () => {
+    const { completeBodies } = mockApi({ hasBuild: true, lastWrite, manualAssociationCount: 12 });
+    const user = userEvent.setup();
+    const { cleanup } = renderRoute({ initialPath: '/workflow/auto-associations' });
+
+    try {
+      await screen.findByRole('tab', { name: /204/ });
+      await screen.findByText(/Last written to the Associations app/);
+      await user.click(screen.getByRole('button', { name: 'Confirm and write to Associations app' }));
+      await screen.findByText(/permanently remove 12 manual associations/);
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+      expect(completeBodies).toHaveLength(0);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('does not ask when there are no manual associations', async () => {
+    const { completeBodies } = mockApi({ hasBuild: true, manualAssociationCount: 0 });
+    const user = userEvent.setup();
+    const { cleanup, router } = renderRoute({ initialPath: '/workflow/auto-associations' });
+
+    try {
+      await screen.findByRole('tab', { name: /204/ });
+      await user.click(screen.getByRole('button', { name: 'Confirm and write to Associations app' }));
+
+      await waitFor(() =>
+        expect(router.state.location.pathname).toBe('/workflow/manual-associations')
+      );
+      expect(completeBodies).toEqual([{ discardManualAssociations: false, status: 'Complete' }]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('asks with the count the server returns when it changed since it was read', async () => {
+    const { completeBodies } = mockApi({ hasBuild: true, manualAssociationCount: 0, serverRequiresConfirmation: 3 });
+    const user = userEvent.setup();
+    const { cleanup, router } = renderRoute({ initialPath: '/workflow/auto-associations' });
+
+    try {
+      await screen.findByRole('tab', { name: /204/ });
+      await user.click(screen.getByRole('button', { name: 'Confirm and write to Associations app' }));
+
+      expect(await screen.findByText(/permanently remove 3 manual associations/)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Discard and write' }));
+      await waitFor(() =>
+        expect(router.state.location.pathname).toBe('/workflow/manual-associations')
+      );
+      expect(completeBodies.map((body) => body.discardManualAssociations)).toEqual([false, true]);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('shows the last write', async () => {
+    mockApi({ hasBuild: true, lastWrite });
+    const { cleanup } = renderRoute({ initialPath: '/workflow/auto-associations' });
+
+    try {
+      const summary = await screen.findByText(/Last written to the Associations app/);
+      expect(summary.textContent).toContain('9 expenses');
+      expect(summary.textContent).toContain('11 associations');
+      expect(summary.textContent).toContain('7 projects');
+      expect(summary.textContent).toContain('Shannon Taylor');
     } finally {
       cleanup();
     }

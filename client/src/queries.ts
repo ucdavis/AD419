@@ -21,12 +21,15 @@ export function findWorkflowStage(snapshot: WorkflowSnapshot, stageId: string) {
 
 export function updateWorkflowStageStatus(
   stageId: WorkflowStageId,
-  status: Extract<WorkflowStageStatus, 'Complete' | 'InProgress'>
+  status: Extract<WorkflowStageStatus, 'Complete' | 'InProgress'>,
+  // Only read by the server when completing Auto-Associations: the write to
+  // the Associations app may discard manual associations made there.
+  options?: { discardManualAssociations?: boolean }
 ) {
   return fetchJson<WorkflowSnapshot>(
     `/api/workflow/stages/${encodeURIComponent(stageId)}`,
     {
-      body: JSON.stringify({ status }),
+      body: JSON.stringify({ ...options, status }),
       method: 'PUT',
     }
   );
