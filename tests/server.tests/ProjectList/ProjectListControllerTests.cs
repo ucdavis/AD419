@@ -146,7 +146,7 @@ public class ProjectListControllerTests
         await using var db = await CreateDbWithConfirmedRunAsync();
         await using var dataDb = TestDbContextFactory.CreateDataInMemory();
         var service = new StubProjectListService();
-        var workflowService = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService());
+        var workflowService = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         await workflowService.SetStageStatusAsync(
             WorkflowStageIds.ProjectIdentification,
             WorkflowStageStatus.Complete,
@@ -435,7 +435,8 @@ public class ProjectListControllerTests
             string stageId,
             string status,
             ClaimsPrincipal user,
-            CancellationToken cancellationToken) =>
+            CancellationToken cancellationToken,
+            bool discardManualAssociations = false) =>
             throw new NotSupportedException();
 
         public Task ResetFromStageAsync(

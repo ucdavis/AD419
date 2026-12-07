@@ -5,6 +5,7 @@
     "db:up": "docker compose -p ad419_devcontainer -f .devcontainer/docker-compose.yml up -d sql",
     "db:down": "docker compose -p ad419_devcontainer -f .devcontainer/docker-compose.yml stop sql",
     "db:logs": "docker compose -p ad419_devcontainer -f .devcontainer/docker-compose.yml logs -f sql",
+    "db:associations-app": "./database/donbot/publish-local.sh",
     "start": "npm-run-all --parallel start:server start:client:when-server-ready",
     "start:server": "dotnet watch run --project server/server.csproj --launch-profile http-cli",
     "start:client": "cd client && npm run dev:open",

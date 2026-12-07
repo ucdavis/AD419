@@ -25,6 +25,13 @@ Repository secret used by datamart imports:
 
 - `DATAMART_CONNECTION` contains the Roberto SQL connection string. Both deployment jobs inherit this repository-level secret through `secrets: inherit`, and the deployment workflow copies it to the App Service setting. An environment-level secret with the same name can override it, but separate test and prod secrets are not required.
 
+Environment variables for the write to the Associations app (AD419 Next) on CAES-DONBOT, set per GitHub Environment:
+
+- `ASSOCIATIONS_APP_LINKED_SERVER` is the linked server name on Roberto, `CAES-DONBOT`.
+- `ASSOCIATIONS_APP_DATABASE` is the target database on that server. Only the `prod` environment may be set to `ad419`. Every other environment must name a non-production copy, because confirming the Auto-Associations stage replaces the tables in this database. There is no default: with the variable unset the write fails with a message and nothing is changed.
+
+See `database/donbot/README.md` for the one-time setup on the servers.
+
 Required environment variables:
 
 - `AZURE_CLIENT_ID`

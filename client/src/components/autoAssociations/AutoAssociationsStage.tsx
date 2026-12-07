@@ -11,6 +11,13 @@ import { PreAssociationTotalsTab } from './PreAssociationTotalsTab.tsx';
 import { Rule20xTab } from './Rule20xTab.tsx';
 import { Rule204Tab } from './Rule204Tab.tsx';
 import { Rule220Tab } from './Rule220Tab.tsx';
+import { AssociationsAppWriteSummary } from '@/components/associationsApp/AssociationsAppWriteSummary.tsx';
+import { DiscardManualAssociationsDialog } from '@/components/associationsApp/DiscardManualAssociationsDialog.tsx';
+import {
+  ASSOCIATIONS_APP_STATUS_KEY,
+  associationsAppStatusQueryOptions,
+  confirmationRequiredCount,
+} from '@/queries/associationsApp.ts';
 import {
   autoAssociationBuildQueryOptions,
   REBUILD_AUTO_ASSOCIATIONS_MUTATION_KEY,
@@ -41,16 +48,42 @@ export function AutoAssociationsStage({ status }: { status: WorkflowStageStatus 
   // Read by key, not from rebuildMutation, so a rebuild started before this
   // stage was left and reopened still counts as running.
   const rebuilding = useIsMutating({ mutationKey: REBUILD_AUTO_ASSOCIATIONS_MUTATION_KEY }) > 0;
+  const { data: associationsApp } = useQuery(associationsAppStatusQueryOptions());
+  // Count shown in the discard dialog; null while it is closed.
+  const [discardCount, setDiscardCount] = useState<number | null>(null);
+  // Confirming the stage also writes the cycle's data to the Associations
+  // app. The stage only completes if that write succeeds.
   const continueMutation = useMutation({
-    mutationFn: () => updateWorkflowStageStatus('auto-associations', 'Complete'),
+    mutationFn: (discardManualAssociations: boolean) =>
+      updateWorkflowStageStatus('auto-associations', 'Complete', { discardManualAssociations }),
+    onError: (error) => {
+      // Manual associations appeared after the count was read: ask now.
+      const count = confirmationRequiredCount(error);
+      if (count !== null) {
+        setDiscardCount(count);
+      }
+    },
     onSuccess: (snapshot) => {
       queryClient.setQueryData(WORKFLOW_SNAPSHOT_KEY, snapshot);
+      void queryClient.invalidateQueries({ queryKey: ASSOCIATIONS_APP_STATUS_KEY });
       void navigate({
         params: { stageId: 'manual-associations' },
         to: '/workflow/$stageId',
       });
     },
   });
+  const confirm = () => {
+    const manualAssociationCount = associationsApp?.manualAssociationCount ?? 0;
+    if (manualAssociationCount > 0) {
+      setDiscardCount(manualAssociationCount);
+      return;
+    }
+    continueMutation.mutate(false);
+  };
+  const writeError =
+    continueMutation.isError && confirmationRequiredCount(continueMutation.error) === null
+      ? continueMutation.error
+      : null;
 
   if (buildLoading) {
     return <p role="status">Loading auto-associations...</p>;
@@ -64,9 +97,10 @@ export function AutoAssociationsStage({ status }: { status: WorkflowStageStatus 
     <div className="space-y-4">
       <p>
         The rules engine ran when OrgR Review was completed. Review what it
-        associated and what it could not, then continue to manual
-        associations. Rebuild after changing something upstream, such as a
-        job code, to run the rules again.
+        associated and what it could not. Confirming writes the projects,
+        expenses and auto-associations to the Associations app (AD419 Next)
+        so manual associations can start. Rebuild after changing something
+        upstream, such as a job code, to run the rules again.
       </p>
 
       {buildIsError ? (
@@ -165,7 +199,7 @@ export function AutoAssociationsStage({ status }: { status: WorkflowStageStatus 
             : gateOpen
               ? isComplete
                 ? 'Auto-associations completed.'
-                : 'Auto-associations completed. Click Continue after review.'
+                : 'Auto-associations completed. Confirm after review.'
               : 'Auto-associations must run before continuing.'}
         </span>
         {/* A rebuild stays pending until the reports have reloaded. The
@@ -174,18 +208,31 @@ export function AutoAssociationsStage({ status }: { status: WorkflowStageStatus 
           <button
             className="btn btn-primary"
             disabled={!gateOpen || continueMutation.isPending || rebuilding}
-            onClick={() => continueMutation.mutate()}
+            onClick={confirm}
             type="button"
           >
-            {continueMutation.isPending ? 'Continuing...' : 'Continue to Manual Associations'}
+            {continueMutation.isPending
+              ? 'Writing to Associations app...'
+              : 'Confirm and write to Associations app'}
           </button>
         )}
       </div>
-      {continueMutation.isError ? (
+      {associationsApp?.lastWrite ? (
+        <AssociationsAppWriteSummary write={associationsApp.lastWrite} />
+      ) : null}
+      {writeError ? (
         <div className="alert alert-error" role="alert">
-          <span>{apiErrorMessage(continueMutation.error, 'Could not update the workflow stage.')}</span>
+          <span>{apiErrorMessage(writeError, 'Could not write to the Associations app.')}</span>
         </div>
       ) : null}
+      <DiscardManualAssociationsDialog
+        count={discardCount}
+        onCancel={() => setDiscardCount(null)}
+        onConfirm={() => {
+          setDiscardCount(null);
+          continueMutation.mutate(true);
+        }}
+      />
     </div>
   );
 }

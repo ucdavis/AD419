@@ -15,6 +15,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<WorkflowStageState> WorkflowStageStates => Set<WorkflowStageState>();
     public DbSet<ImportRun> ImportRuns => Set<ImportRun>();
     public DbSet<ImportRunStage> ImportRunStages => Set<ImportRunStage>();
+    public DbSet<AssociationsAppWrite> AssociationsAppWrites => Set<AssociationsAppWrite>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -28,6 +29,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         modelBuilder.Entity<WorkflowStageState>().ToTable("WorkflowStageState", AppSchema);
         modelBuilder.Entity<ImportRun>().ToTable("ImportRun", AppSchema);
         modelBuilder.Entity<ImportRunStage>().ToTable("ImportRunStage", AppSchema);
+        modelBuilder.Entity<AssociationsAppWrite>().ToTable("AssociationsAppWrite", AppSchema);
 
         modelBuilder.Entity<WorkflowRun>()
             .HasIndex(run => run.IsCurrent)

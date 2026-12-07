@@ -1,9 +1,12 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc;
+using Server.AssociationsApp;
 using Server.AutoAssociations;
 using Server.Controllers;
 using Server.Core.Domain;
+using Server.Models.AssociationsApp;
 using Server.Models.Workflow;
+using Server.Tests.AssociationsApp;
 using Server.Tests.AutoAssociations;
 using Server.Tests.OrgRReview;
 using Server.Workflow;
@@ -31,7 +34,7 @@ public class WorkflowControllerTests
         {
             BuildFailure = new AutoAssociationBuildException("An included transaction has no OrgR; complete the OrgR Review mappings first.", new InvalidOperationException()),
         };
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder, new FakeJobCodeClassificationService());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder, new FakeJobCodeClassificationService(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         foreach (var stage in WorkflowStages.All.Where(stage => stage.IsRequired && stage.Number < 6))
         {
             await service.SetStageStatusAsync(stage.Id, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -46,5 +49,69 @@ public class WorkflowControllerTests
 
         var conflict = result.Result.Should().BeOfType<ConflictObjectResult>().Subject;
         conflict.Value.Should().Be("An included transaction has no OrgR; complete the OrgR Review mappings first.");
+    }
+
+    [Fact]
+    public async Task Completing_auto_associations_returns_conflict_with_the_message_when_the_write_fails()
+    {
+        var (controller, writer) = await CreateAtAutoAssociationsAsync();
+        writer.Failure = new AssociationsAppWriteException("Row count mismatch for Associations: expected 10, found 9.");
+
+        var result = await controller.SetStageStatus(
+            WorkflowStageIds.AutoAssociations,
+            new UpdateWorkflowStageRequest(WorkflowStageStatus.Complete),
+            CancellationToken.None);
+
+        result.Result.Should().BeOfType<ConflictObjectResult>().Which.Value
+            .Should().Be("Row count mismatch for Associations: expected 10, found 9.");
+    }
+
+    [Fact]
+    public async Task Completing_auto_associations_returns_the_count_when_confirmation_is_needed()
+    {
+        var (controller, writer) = await CreateAtAutoAssociationsAsync();
+        writer.Failure = new ManualAssociationsConfirmationRequiredException(3);
+
+        var result = await controller.SetStageStatus(
+            WorkflowStageIds.AutoAssociations,
+            new UpdateWorkflowStageRequest(WorkflowStageStatus.Complete),
+            CancellationToken.None);
+
+        var body = result.Result.Should().BeOfType<ConflictObjectResult>().Subject.Value
+            .Should().BeOfType<ManualAssociationsConfirmationRequiredResponse>().Subject;
+        body.Code.Should().Be("ManualAssociationsConfirmationRequired");
+        body.ManualAssociationCount.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task The_discard_flag_in_the_request_reaches_the_writer()
+    {
+        var (controller, writer) = await CreateAtAutoAssociationsAsync();
+
+        var result = await controller.SetStageStatus(
+            WorkflowStageIds.AutoAssociations,
+            new UpdateWorkflowStageRequest(WorkflowStageStatus.Complete, DiscardManualAssociations: true),
+            CancellationToken.None);
+
+        result.Result.Should().BeOfType<OkObjectResult>();
+        writer.Writes.Should().Equal((AssociationsAppWriteKind.Confirm, true));
+    }
+
+    private static async Task<(WorkflowController Controller, FakeAssociationsAppWriter Writer)> CreateAtAutoAssociationsAsync()
+    {
+        var db = TestDbContextFactory.CreateInMemory();
+        var dataDb = TestDbContextFactory.CreateDataInMemory();
+        var writer = new FakeAssociationsAppWriter();
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), writer);
+        foreach (var stage in WorkflowStages.All.Where(stage => stage.IsRequired && stage.Number < 7))
+        {
+            await service.SetStageStatusAsync(stage.Id, WorkflowStageStatus.Complete, User, CancellationToken.None);
+        }
+
+        var controller = new WorkflowController(service)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { User = User } },
+        };
+        return (controller, writer);
     }
 }
