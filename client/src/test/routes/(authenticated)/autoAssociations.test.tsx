@@ -100,6 +100,7 @@ function mockApi(options: MockOptions) {
               fund: 'F204',
               orgR: 'AAAA',
               project: 'AE-M',
+              proratedProjectCount: null,
               reason: 'Misclassified204',
               source: 'AE',
             },
@@ -129,6 +130,7 @@ function mockApi(options: MockOptions) {
               fund: 'F204',
               orgR: 'AAAA',
               project: 'AE-S',
+              proratedProjectCount: null,
               reason: 'ProjectExcluded',
               source: 'AE',
             },
@@ -143,6 +145,7 @@ function mockApi(options: MockOptions) {
               fund: 'F204',
               orgR: 'AAAA',
               project: 'AE-M',
+              proratedProjectCount: null,
               reason: 'Misclassified204',
               source: 'AE',
             },
@@ -158,19 +161,62 @@ function mockApi(options: MockOptions) {
               expenses: 660,
               fte: 0.66,
               label: 'Hatch',
-              pis: [{ employeeId: 'E1', employeeName: 'PI One', expenses: 600, fte: 0.6, projectCount: 2 }],
+              pis: [
+                {
+                  employeeId: 'E1',
+                  employeeName: 'PI One',
+                  expenses: 600,
+                  fte: 0.6,
+                  projectCount: 2,
+                  proratedExpenses: 81,
+                  proratedFte: 0,
+                  totalExpenses: 681,
+                  totalFte: 0.6,
+                },
+              ],
               projectCount: 3,
+              proratedExpenses: 81,
+              proratedFte: 0,
               sfn: '201',
+              totalExpenses: 741,
+              totalFte: 0.66,
             },
             {
               expenses: 220,
               fte: 0.22,
               label: 'Multi-State',
-              pis: [{ employeeId: 'E2', employeeName: 'PI Two', expenses: 220, fte: 0.2, projectCount: 1 }],
+              pis: [
+                {
+                  employeeId: 'E2',
+                  employeeName: 'PI Two',
+                  expenses: 220,
+                  fte: 0.2,
+                  projectCount: 1,
+                  proratedExpenses: 0,
+                  proratedFte: 0,
+                  totalExpenses: 220,
+                  totalFte: 0.2,
+                },
+              ],
               projectCount: 1,
+              proratedExpenses: 0,
+              proratedFte: 0,
               sfn: '202',
+              totalExpenses: 220,
+              totalFte: 0.22,
             },
-            { expenses: 0, fte: 0, label: null, pis: [], projectCount: 0, sfn: '205' },
+            {
+              expenses: 0,
+              fte: 0,
+              label: null,
+              pis: [],
+              projectCount: 0,
+              proratedExpenses: 0,
+              proratedFte: 0,
+              sfn: '205',
+              totalExpenses: 0,
+              totalFte: 0,
+            },
           ],
           unassociated: [
             {
@@ -184,8 +230,24 @@ function mockApi(options: MockOptions) {
               fund: 'F201',
               orgR: 'AAAA',
               project: null,
+              proratedProjectCount: 2,
               reason: 'NoProject',
               source: 'UCPath',
+            },
+            {
+              employeeId: null,
+              employeeName: 'Hatch Orphan',
+              expenseId: 83,
+              expenses: 12,
+              expenseSfn: '201',
+              financialDepartment: 'D3',
+              fte: 0,
+              fund: 'F201',
+              orgR: 'AAAA',
+              project: 'AE-Q',
+              proratedProjectCount: 0,
+              reason: 'NoEmployee',
+              source: 'AE',
             },
             {
               employeeId: 'E9',
@@ -198,6 +260,7 @@ function mockApi(options: MockOptions) {
               fund: 'F202',
               orgR: 'AAAA',
               project: null,
+              proratedProjectCount: 0,
               reason: 'NoProject',
               source: 'UCPath',
             },
@@ -235,6 +298,7 @@ function mockApi(options: MockOptions) {
                   fund: '13U02',
                   orgR: 'AAAA',
                   project: null,
+                  proratedProjectCount: null,
                   reason: 'NoFteLine',
                   source: 'UCPath',
                 },
@@ -413,7 +477,7 @@ describe('Auto-Associations stage', () => {
       // 201 is the first tab; it shows only its own PIs and leftovers.
       expect(await screen.findByText('PI One')).toBeInTheDocument();
       expect(
-        (await screen.findAllByRole('heading')).some((el) => el.textContent?.includes('$660.00'))
+        (await screen.findAllByRole('heading')).some((el) => el.textContent?.includes('$660.00 by PI'))
       ).toBe(true);
       expect(screen.getByText('Hatch Leftover')).toBeInTheDocument();
       expect(screen.queryByText('PI Two')).not.toBeInTheDocument();
@@ -512,6 +576,43 @@ describe('Auto-Associations stage', () => {
     }
   });
 
+  it('shows pro-rated amounts and flags leftovers with no match on the 201 tab', async () => {
+    mockApi({ hasBuild: true });
+    const user = userEvent.setup();
+    const { cleanup } = renderRoute({ initialPath: '/workflow/auto-associations' });
+
+    try {
+      const heading = await screen.findByRole('heading', { name: /^201 Hatch:/ });
+      expect(heading).toHaveTextContent(
+        '201 Hatch: $660.00 by PI, $81.00 pro-rated, $741.00 total, 0.660 FTE across 3 projects'
+      );
+      // Both tables have FTE and Pro-rated headers, so scope to each section.
+      const byPi = within(screen.getByRole('heading', { name: 'By PI' }).closest('section')!);
+      for (const name of ['By PI', 'Pro-rated', 'Total', 'FTE', 'Pro-rated FTE', 'Total FTE']) {
+        expect(byPi.getByRole('columnheader', { name })).toBeInTheDocument();
+      }
+      expect(byPi.getByRole('cell', { name: '$681.00' })).toBeInTheDocument();
+
+      const leftovers = within(screen.getByRole('heading', { name: 'Not associated by PI' }).closest('section')!);
+      expect(leftovers.getByRole('columnheader', { name: 'Pro-rated' })).toBeInTheDocument();
+      expect(leftovers.getByText('2 projects')).toBeInTheDocument();
+      const orphan = leftovers.getByText('Hatch Orphan').closest('tr')!;
+      expect(within(orphan).getByText('No match')).toBeInTheDocument();
+      expect(orphan).toHaveClass('bg-warning/20');
+      expect(leftovers.getByText('Hatch Leftover').closest('tr')).not.toHaveClass('bg-warning/20');
+
+      // 205 is never pro-rated, so its tab keeps the plain layout.
+      await user.click(screen.getByRole('tab', { name: '205' }));
+      const heading205 = await screen.findByRole('heading', { name: /^205:/ });
+      expect(heading205).not.toHaveTextContent('pro-rated');
+      expect(screen.getByRole('heading', { name: 'Not associated' })).toBeInTheDocument();
+      expect(screen.queryByRole('columnheader', { name: 'Pro-rated' })).not.toBeInTheDocument();
+      expect(screen.queryByText('No match')).not.toBeInTheDocument();
+    } finally {
+      cleanup();
+    }
+  });
+
   it('starts each SFN tab on its first page', async () => {
     mockApi({ hasBuild: true });
     // 201 fills more than one page of PIs; 202 has a single PI.
@@ -521,20 +622,51 @@ describe('Auto-Associations stage', () => {
       expenses: 10,
       fte: 0.01,
       projectCount: 1,
+      proratedExpenses: 0,
+      proratedFte: 0,
+      totalExpenses: 10,
+      totalFte: 0.01,
     }));
     server.use(
       http.get('/api/autoassociations/rule-20x', () =>
         HttpResponse.json(
           envelope({
             sfns: [
-              { expenses: 260, fte: 0.26, label: 'Hatch', pis: hatchPis, projectCount: 26, sfn: '201' },
+              {
+                expenses: 260,
+                fte: 0.26,
+                label: 'Hatch',
+                pis: hatchPis,
+                projectCount: 26,
+                proratedExpenses: 0,
+                proratedFte: 0,
+                sfn: '201',
+                totalExpenses: 260,
+                totalFte: 0.26,
+              },
               {
                 expenses: 220,
                 fte: 0.22,
                 label: 'Multi-State',
-                pis: [{ employeeId: 'E2', employeeName: 'PI Two', expenses: 220, fte: 0.2, projectCount: 1 }],
+                pis: [
+                  {
+                    employeeId: 'E2',
+                    employeeName: 'PI Two',
+                    expenses: 220,
+                    fte: 0.2,
+                    projectCount: 1,
+                    proratedExpenses: 0,
+                    proratedFte: 0,
+                    totalExpenses: 220,
+                    totalFte: 0.2,
+                  },
+                ],
                 projectCount: 1,
+                proratedExpenses: 0,
+                proratedFte: 0,
                 sfn: '202',
+                totalExpenses: 220,
+                totalFte: 0.22,
               },
             ],
             unassociated: [],

@@ -83,12 +83,14 @@ export function ReportSection<T extends object>({
   csv,
   data,
   filename,
+  rowClassName,
   title,
 }: {
   columns: ColumnDef<T>[];
   csv: CsvColumn<T>[];
   data: T[];
   filename: string;
+  rowClassName?: (row: T) => string | undefined;
   title: string;
 }) {
   return (
@@ -98,6 +100,7 @@ export function ReportSection<T extends object>({
         columns={columns}
         data={data}
         initialState={{ pagination: { pageSize: 25 } }}
+        rowClassName={rowClassName}
         tableActions={<ExportDataButton columns={csv} data={data} filename={filename} label="Export" />}
       />
     </section>

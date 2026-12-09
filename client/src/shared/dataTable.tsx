@@ -48,6 +48,7 @@ interface DataTableProps<TData extends object> {
   pageIndex?: number;
   pageSize?: number;
   pageSizeOptions?: number[];
+  rowClassName?: (row: TData) => string | undefined; // Extra classes for a body row, e.g. to highlight it
   rowCount?: number;
   sorting?: SortingState;
   tableActions?: TableActionsRenderer<TData>;
@@ -80,6 +81,7 @@ export const DataTable = <TData extends object>({
   pageIndex,
   pageSize,
   pageSizeOptions = [10, 25, 50, 100],
+  rowClassName,
   rowCount,
   sorting,
   tableActions,
@@ -320,7 +322,12 @@ export const DataTable = <TData extends object>({
             {table.getRowModel().rows.map((row) => (
               <tr
                 className={
-                  onRowClick ? 'cursor-pointer hover:bg-base-200' : undefined
+                  [
+                    onRowClick ? 'cursor-pointer hover:bg-base-200' : undefined,
+                    rowClassName?.(row.original),
+                  ]
+                    .filter(Boolean)
+                    .join(' ') || undefined
                 }
                 key={row.id}
                 onClick={
