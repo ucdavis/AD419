@@ -29,7 +29,7 @@ public partial class SegmentClassificationsControllerTests : IDisposable
         IWorkflowService? workflowService = null) => new(db,
             invalidator ?? new RecordingExpenseReviewFilterCacheInvalidator(),
             workflowService ?? new WorkflowService(appDb, db, new FakeOrgRReviewSeeder(),
-                new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService()))
+                new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter()))
     {
         ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = TestUser } },
     };

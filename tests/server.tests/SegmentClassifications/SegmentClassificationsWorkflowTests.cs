@@ -155,7 +155,7 @@ public partial class SegmentClassificationsControllerTests
         using (var requestData = new DataDbContext(requestDataOptions.Options))
         {
             var workflow = new WorkflowService(requestApp, requestData, new FakeOrgRReviewSeeder(),
-                builder, new FakeJobCodeClassificationService());
+                builder, new FakeJobCodeClassificationService(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
             var invalidator = new RecordingExpenseReviewFilterCacheInvalidator();
             var controller = CreateController(requestData, invalidator, workflow);
             Func<Task> update = () => controller.UpdateClassification(
@@ -178,7 +178,7 @@ public partial class SegmentClassificationsControllerTests
         {
             (await verificationData.SegmentClassifications.SingleAsync()).IncludeInReport.Should().BeTrue();
             var workflow = new WorkflowService(verificationApp, verificationData, new FakeOrgRReviewSeeder(),
-                builder, new FakeJobCodeClassificationService());
+                builder, new FakeJobCodeClassificationService(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
             var afterFailure = await workflow.GetSnapshotAsync(TestUser, CancellationToken.None);
             if (failure == "classification-save") AssertClassificationReopened(before, afterFailure);
             else afterFailure.Should().BeEquivalentTo(before);
@@ -188,7 +188,7 @@ public partial class SegmentClassificationsControllerTests
         using (var retryData = new DataDbContext(dataOptions))
         {
             var workflow = new WorkflowService(retryApp, retryData, new FakeOrgRReviewSeeder(),
-                builder, new FakeJobCodeClassificationService());
+                builder, new FakeJobCodeClassificationService(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
             var result = await CreateController(retryData, workflowService: workflow).UpdateClassification(
                 new UpdateClassificationRequest(type.ToString(), "TEST", false, null), CancellationToken.None);
             result.Should().BeOfType<NoContentResult>();
@@ -200,7 +200,7 @@ public partial class SegmentClassificationsControllerTests
         {
             (await verificationData.SegmentClassifications.SingleAsync()).IncludeInReport.Should().BeFalse();
             var workflow = new WorkflowService(verificationApp, verificationData, new FakeOrgRReviewSeeder(),
-                builder, new FakeJobCodeClassificationService());
+                builder, new FakeJobCodeClassificationService(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
             AssertClassificationReopened(before, await workflow.GetSnapshotAsync(TestUser, CancellationToken.None));
         }
     }
@@ -209,7 +209,7 @@ public partial class SegmentClassificationsControllerTests
         AppDbContext workflowDb, DataDbContext dataDb, FakeAutoAssociationBuilder builder)
     {
         var workflow = new WorkflowService(workflowDb, dataDb, new FakeOrgRReviewSeeder(),
-            builder, new FakeJobCodeClassificationService());
+            builder, new FakeJobCodeClassificationService(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         foreach (var stage in WorkflowStages.All.Where(stage => stage.IsRequired))
         {
             var result = await workflow.SetStageStatusAsync(stage.Id, WorkflowStageStatus.Complete, TestUser, CancellationToken.None);
