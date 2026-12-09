@@ -210,13 +210,18 @@ public sealed class AutoAssociationReportServiceSqlIntegrationTests(SqlServerDat
 
         var report = await CreateService().GetRule20xAsync(CancellationToken.None);
 
-        report.Sfns.Select(s => (s.Sfn, s.Label, s.Expenses, s.Fte, s.ProjectCount)).Should().Equal(
-            ("201", "Hatch", 660m, 0.660000m, 3),
-            ("202", "Multi-State", 200m, 0.200000m, 1),
-            ("205", null, 0m, 0m, 0));
+        // The $90 AE Hatch row has no employee; it is pro-rated 300/300/60
+        // across the 201 projects rule 20x placed F201 money on in D1.
+        report.Sfns.Select(s => (s.Sfn, s.Label, s.Expenses, s.ProratedExpenses, s.TotalExpenses, s.Fte, s.TotalFte, s.ProjectCount)).Should().Equal(
+            ("201", "Hatch", 660m, 90m, 750m, 0.660000m, 0.660000m, 3),
+            ("202", "Multi-State", 200m, 0m, 200m, 0.200000m, 0.200000m, 1),
+            ("205", null, 0m, 0m, 0m, 0m, 0m, 0));
         report.Sfns[0].Pis.Select(p => (p.EmployeeId, p.EmployeeName, p.ProjectCount, p.Expenses, p.Fte)).Should().Equal(
             ("E1", "PI One", 2, 600m, 0.600000m),
             ("E2", "PI Two", 1, 60m, 0.060000m));
+        report.Sfns[0].Pis.Select(p => (p.EmployeeId, p.ProjectCount, p.Expenses, p.ProratedExpenses, p.TotalExpenses)).Should().Equal(
+            ("E1", 2, 600m, 81.8182m, 681.8182m),
+            ("E2", 1, 60m, 8.1818m, 68.1818m));
         report.Sfns[1].Pis.Should().ContainSingle().Which.EmployeeId.Should().Be("E1");
         report.Sfns[2].Pis.Should().BeEmpty();
 
@@ -227,6 +232,7 @@ public sealed class AutoAssociationReportServiceSqlIntegrationTests(SqlServerDat
         remainder.Reason.Should().Be("NoEmployee");
         remainder.Account.Should().Be("A1");
         remainder.FteSfn.Should().BeNull();
+        remainder.ProratedProjectCount.Should().Be(3);
     }
 
     [Fact]
@@ -252,7 +258,40 @@ public sealed class AutoAssociationReportServiceSqlIntegrationTests(SqlServerDat
 
         var report = await CreateService().GetRule20xAsync(CancellationToken.None);
 
-        report.Unassociated.Select(u => (u.EmployeeId, u.Expenses, u.Reason)).Should().Contain(("E2", 33m, "NoProject"));
+        report.Unassociated.Select(u => (u.EmployeeId, u.Expenses, u.Reason, u.ProratedProjectCount)).Should().Contain(("E2", 33m, "NoProject", 1));
+
+        // E2's row is pro-rated onto E1's 202 project, so the share is credited to E1.
+        var e1Multi = report.Sfns.Single(s => s.Sfn == "202").Pis.Should().ContainSingle().Subject;
+        (e1Multi.EmployeeId, e1Multi.ProratedExpenses, e1Multi.ProratedFte, e1Multi.TotalExpenses, e1Multi.TotalFte)
+            .Should().Be(("E1", 33m, 0.033000m, 233m, 0.233000m));
+    }
+
+    [Fact]
+    public async Task Rule_20x_remainder_lists_rows_with_no_match_first()
+    {
+        await fixture.ClearDataTablesAsync();
+        await SeedAndBuildAsync();
+
+        await using var connection = new SqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[SegmentClassifications] ([SegmentType], [Code], [Description], [IncludeInReport], [Sfn])
+            VALUES ('FinancialDepartment', 'D2', 'Dept two', 1, NULL);
+            INSERT INTO [data].[OrgRFinancialDepartments] ([FinancialDepartment], [OrgR]) VALUES ('D2', 'AAAA');
+            INSERT INTO [data].[AETransactions]
+                ([Reference], [Entity], [Fund], [FinancialDepartment], [Account], [Activity], [Purpose], [Project], [PeriodName], [Amount], [ExcludedByDate], [AccountInUcPath])
+            VALUES ('ae-201-d2', '3310', 'F201', 'D2', 'A1', 'AC1', 'P1', 'AE-C', 'Nov-24', 15, 0, 0);
+            EXEC [data].[BuildAutoAssociations] @cycleStart, @cycleEnd;
+            """,
+            new { cycleStart = CycleStart, cycleEnd = CycleEnd });
+
+        var report = await CreateService().GetRule20xAsync(CancellationToken.None);
+
+        // No rule 20x money sits on F201 in D2, so that row has nothing to follow.
+        report.Unassociated.Where(u => u.ExpenseSfn == "201")
+            .Select(u => (u.Fund, u.FinancialDepartment, u.Expenses, u.ProratedProjectCount))
+            .Should().Equal(("F201", "D2", 15m, 0), ("F201", "D1", 90m, 3));
     }
 
     [Fact]
@@ -307,6 +346,7 @@ public sealed class AutoAssociationReportServiceSqlIntegrationTests(SqlServerDat
             ("E8", 100m, "NoProject"),
         });
         report.Unassociated.Should().OnlyContain(u => u.ExpenseSfn == "220" && u.Fund == "13U02");
+        report.Unassociated.Should().OnlyContain(u => u.ProratedProjectCount == null);
         // The AE row has no job, E1's row has no job code, and E8's title is on line 241.
         report.Unassociated.Select(u => (u.EmployeeId, u.FteSfn, u.Account)).Should().BeEquivalentTo(new[]
         {
