@@ -32,7 +32,7 @@ public sealed class AutoAssociationReportServiceSqlIntegrationTests(SqlServerDat
         build.BuiltAt.Offset.Should().Be(TimeSpan.Zero);
         build.BuiltAt.Should().BeCloseTo(DateTimeOffset.UtcNow, TimeSpan.FromMinutes(5));
         build.SummaryRows.Should().Be(8);
-        build.AssociationRows.Should().Be(11);
+        build.AssociationRows.Should().Be(14);
         build.ExcludedProjects.Should().Be(2);
         build.Misclassified204Rows.Should().Be(0);
     }

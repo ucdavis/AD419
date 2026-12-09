@@ -189,7 +189,7 @@ public sealed class AutoAssociationReportService(
             FROM [data].[ExpenseSummary] e
             WHERE e.[ExpenseSfn] IN ('201', '202', '205')
               AND e.[RuleExclusion] IS NULL
-              AND NOT EXISTS (SELECT 1 FROM [data].[StagedAssociations] s WHERE s.[ExpenseId] = e.[ExpenseId])
+              AND NOT EXISTS (SELECT 1 FROM [data].[StagedAssociations] s WHERE s.[ExpenseId] = e.[ExpenseId] AND s.[Rule] <> N'20xProrate')
             ORDER BY e.[ExpenseSfn], e.[EmployeeId], e.[ExpenseId]
             """, cancellationToken))).ToList();
 
