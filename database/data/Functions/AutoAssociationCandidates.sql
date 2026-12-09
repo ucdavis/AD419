@@ -96,7 +96,9 @@ RETURN
             JOIN Summary s ON s.[ExpenseId] = r.[ExpenseId]
             WHERE s.[ExpenseSfn] IN ('201', '202')
             GROUP BY s.[ExpenseSfn], s.[FinancialDepartment], s.[Fund], r.[AccessionNumber]
-            HAVING SUM(r.[Expenses]) > 0
+            -- Test the rounded weight: a positive total under 0.00005 rounds to
+            -- 0 and would otherwise divide a group by zero.
+            HAVING CAST(SUM(r.[Expenses]) AS DECIMAL(19, 4)) > 0
         ) w
     ),
     Rule20xProrate AS

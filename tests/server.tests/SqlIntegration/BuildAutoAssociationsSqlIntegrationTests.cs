@@ -519,6 +519,52 @@ public sealed class BuildAutoAssociationsSqlIntegrationTests(SqlServerDataDbFixt
         flags["D3"].Should().Be(("D3", (byte)0, (byte)1));
     }
 
+    [Fact]
+    public async Task Prorate_skips_a_group_whose_rule_20x_weights_round_to_zero()
+    {
+        await fixture.ClearDataTablesAsync();
+        await SeedProrateScenarioAsync();
+
+        await using var connection = new SqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        // Q4 splits $0.0001 over three Hatch projects: each share is positive
+        // but rounds to a 0.0000 weight, which must not divide the leftover by zero.
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[SegmentClassifications] ([SegmentType], [Code], [Description], [IncludeInReport], [Sfn])
+            VALUES ('FinancialDepartment', 'D4', 'Dept four', 1, NULL);
+            INSERT INTO [data].[OrgRFinancialDepartments] ([FinancialDepartment], [OrgR]) VALUES ('D4', 'AAAA');
+            INSERT INTO [data].[Projects]
+                ([AccessionNumber], [NifaProjectNumber], [UcpEmployeeId], [Is204], [Sfn], [AEProjectNumber])
+            VALUES
+                ('3000006', 'CA-D-XYZ-3006-H', 'Q4', 0, '201', NULL),
+                ('3000007', 'CA-D-XYZ-3007-H', 'Q4', 0, '201', NULL),
+                ('3000008', 'CA-D-XYZ-3008-H', 'Q4', 0, '201', NULL);
+            INSERT INTO [data].[AETransactions]
+                ([Reference], [Entity], [Fund], [FinancialDepartment], [Account], [Activity], [Purpose], [Project], [PeriodName], [Amount], [ExcludedByDate], [AccountInUcPath])
+            VALUES ('ae-201-d4', '3310', 'F201', 'D4', 'A1', 'AC1', 'P1', 'AE-C', 'Nov-24', 7, 0, 0);
+            INSERT INTO [data].[UcPathTransactions]
+                ([LaborTransactionId], [Entity], [Fund], [FinancialDepartment], [ParentDepartment], [Account],
+                 [Purpose], [Program], [Project], [Activity], [ErnCode], [EmployeeId], [EmployeeName], [PositionNumber], [JobCode],
+                 [Hours], [Amount], [CalculatedFte], [PayPeriodEndDate], [FringeBenefitSalaryCd],
+                 [FiscalYear], [Period], [EmpRcd], [EffSeq], [ExcludedByDate], [AccountNotInAE])
+            VALUES
+                ('ucp-q4-201-d4', '3310', 'F201', 'D4', 'D4', 'A1', 'P1', NULL, 'AE-C', 'AC1', 'REG', 'Q4', 'PI Q4', 'POSQ4', '1234', 10, 0.0001, 0, '2024-11-15', 'S', 2025, '5', 0, 0, 0, 0);
+            """);
+
+        await connection.ExecuteAsync(
+            "EXEC [data].[BuildAutoAssociations] @cycleStart, @cycleEnd",
+            new { cycleStart = CycleStart, cycleEnd = CycleEnd });
+
+        (await connection.ExecuteScalarAsync<int>(
+            """
+            SELECT COUNT(*)
+            FROM [data].[StagedAssociations] s
+            JOIN [data].[ExpenseSummary] e ON e.[ExpenseId] = s.[ExpenseId]
+            WHERE s.[Rule] = N'20xProrate' AND e.[FinancialDepartment] = 'D4'
+            """)).Should().Be(0);
+    }
+
     private sealed record ProrateRow(string Rule, string AccessionNumber, decimal Expenses, decimal Fte, string Source, string? Fund, string? FinancialDepartment, decimal SummaryExpenses);
 
     private async Task SeedProrateScenarioAsync()
