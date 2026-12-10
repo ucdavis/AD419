@@ -6,8 +6,9 @@ RETURN
     -- Every association the rules would make from the current ExpenseSummary
     -- against the eligible projects: the cycle project list minus
     -- AutoAssociationExcludedProjects. Called once by BuildAutoAssociations
-    -- after AutoAssociationExcludedProjects is filled. Rules run in order; an
-    -- expense taken by an earlier rule is skipped by later ones. Summary rows with a
+    -- after AutoAssociationExcludedProjects is filled. Rules run in order (204,
+    -- 20x, 220, then the 20x pro-rate of what 20x left); an expense taken by
+    -- an earlier rule is skipped by later ones. Summary rows with a
     -- RuleExclusion never participate. The NOT EXISTS chain between rules is
     -- defensive: v_TransactionSfn gives fund 13U02 an unconditional 220, so a
     -- row can never qualify for both 204 and 220. Field Station and CE
@@ -75,6 +76,42 @@ RETURN
         WHERE s.[Source] IN (N'AE', N'UCPath') AND s.[Fund] = '13U02' AND s.[FteSfn] = '241'
           AND NOT EXISTS (SELECT 1 FROM Rule204 r WHERE r.[ExpenseId] = s.[ExpenseId])
           AND NOT EXISTS (SELECT 1 FROM Rule20x r WHERE r.[ExpenseId] = s.[ExpenseId])
+    ),
+    -- Rule 20x pro-rate: a 201/202 row no earlier rule took is split across the
+    -- projects rule 20x placed money on with the same fund SFN, financial
+    -- department and fund, weighted by each project's rule 20x dollars there.
+    -- Only projects with a positive total count, so no weight is negative.
+    -- Dollars and FTE both follow the dollar weights. Both weights are cast to
+    -- DECIMAL(19, 4) and the multiply comes first, so SQL Server keeps at
+    -- least 6 decimal places before the final cast.
+    ProrateWeights AS
+    (
+        SELECT w.[ExpenseSfn], w.[FinancialDepartment], w.[Fund], w.[AccessionNumber], w.[Weight],
+               CAST(SUM(w.[Weight]) OVER (PARTITION BY w.[ExpenseSfn], w.[FinancialDepartment], w.[Fund]) AS DECIMAL(19, 4)) AS [GroupWeight]
+        FROM
+        (
+            SELECT s.[ExpenseSfn], s.[FinancialDepartment], s.[Fund], r.[AccessionNumber],
+                   CAST(SUM(r.[Expenses]) AS DECIMAL(19, 4)) AS [Weight]
+            FROM Rule20x r
+            JOIN Summary s ON s.[ExpenseId] = r.[ExpenseId]
+            WHERE s.[ExpenseSfn] IN ('201', '202')
+            GROUP BY s.[ExpenseSfn], s.[FinancialDepartment], s.[Fund], r.[AccessionNumber]
+            -- Test the rounded weight: a positive total under 0.00005 rounds to
+            -- 0 and would otherwise divide a group by zero.
+            HAVING CAST(SUM(r.[Expenses]) AS DECIMAL(19, 4)) > 0
+        ) w
+    ),
+    Rule20xProrate AS
+    (
+        SELECT s.[ExpenseId], CAST(N'20xProrate' AS NVARCHAR(10)) AS [Rule], s.[OrgR], s.[Project] AS [AeProject], w.[AccessionNumber],
+               s.[ExpenseSfn], s.[Expenses] * w.[Weight] / w.[GroupWeight] AS [Expenses], s.[Fte] * w.[Weight] / w.[GroupWeight] AS [Fte], s.[FteSfn]
+        FROM Summary s
+        JOIN ProrateWeights w
+            ON w.[ExpenseSfn] = s.[ExpenseSfn] AND w.[FinancialDepartment] = s.[FinancialDepartment] AND w.[Fund] = s.[Fund]
+        WHERE s.[Source] IN (N'AE', N'UCPath') AND s.[ExpenseSfn] IN ('201', '202')
+          AND NOT EXISTS (SELECT 1 FROM Rule204 r WHERE r.[ExpenseId] = s.[ExpenseId])
+          AND NOT EXISTS (SELECT 1 FROM Rule20x r WHERE r.[ExpenseId] = s.[ExpenseId])
+          AND NOT EXISTS (SELECT 1 FROM Rule220 r WHERE r.[ExpenseId] = s.[ExpenseId])
     )
     SELECT [ExpenseId], [Rule], [OrgR], [AeProject], [AccessionNumber], [ExpenseSfn],
            CAST([Expenses] AS DECIMAL(19, 4)) AS [Expenses], CAST([Fte] AS DECIMAL(9, 6)) AS [Fte], [FteSfn]
@@ -83,5 +120,6 @@ RETURN
         SELECT * FROM Rule204
         UNION ALL SELECT * FROM Rule20x
         UNION ALL SELECT * FROM Rule220
+        UNION ALL SELECT * FROM Rule20xProrate
     ) candidates
 );

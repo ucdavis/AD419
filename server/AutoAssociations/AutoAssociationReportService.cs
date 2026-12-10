@@ -110,7 +110,8 @@ public sealed class AutoAssociationReportService(
                           AND NOT EXISTS (SELECT 1 FROM [data].[AutoAssociationExcludedProjects] x WHERE x.[AccessionNumber] = p.[AccessionNumber])
                     ) THEN N'ProjectExcluded'
                     ELSE N'NoRuleMatched'
-                END AS [Reason]
+                END AS [Reason],
+                CAST(NULL AS INT) AS [ProratedProjectCount]
             FROM [data].[ExpenseSummary] e
             WHERE e.[ExpenseSfn] = '204'
               AND NOT EXISTS (SELECT 1 FROM [data].[StagedAssociations] s WHERE s.[ExpenseId] = e.[ExpenseId])
@@ -125,20 +126,45 @@ public sealed class AutoAssociationReportService(
     {
         await using var connection = await OpenAsync(cancellationToken);
 
+        // A rule 20x share belongs to the expense's employee. A pro-rated
+        // share belongs to the PI who owns the receiving project, which is
+        // always one of the projects rule 20x placed money on.
         var pis = (await connection.QueryAsync<Rule20xPiRow>(Command(
             """
+            WITH ProjectPis AS
+            (
+                SELECT [AccessionNumber], MIN([UcpEmployeeId]) AS [UcpEmployeeId]
+                FROM [data].[Projects]
+                GROUP BY [AccessionNumber]
+            ),
+            Shares AS
+            (
+                SELECT s.[ExpenseSfn], e.[EmployeeId], e.[EmployeeName], s.[AccessionNumber], s.[Rule], s.[Expenses], s.[Fte]
+                FROM [data].[StagedAssociations] s
+                JOIN [data].[ExpenseSummary] e ON e.[ExpenseId] = s.[ExpenseId]
+                WHERE s.[Rule] = N'20x'
+
+                UNION ALL
+
+                SELECT s.[ExpenseSfn], p.[UcpEmployeeId], CAST(NULL AS NVARCHAR(100)), s.[AccessionNumber], s.[Rule], s.[Expenses], s.[Fte]
+                FROM [data].[StagedAssociations] s
+                JOIN ProjectPis p ON p.[AccessionNumber] = s.[AccessionNumber]
+                WHERE s.[Rule] = N'20xProrate'
+            )
             SELECT
-                s.[ExpenseSfn] AS [Sfn],
-                e.[EmployeeId],
-                MAX(e.[EmployeeName]) AS [EmployeeName],
-                COUNT(DISTINCT s.[AccessionNumber]) AS [ProjectCount],
-                SUM(s.[Expenses]) AS [Expenses],
-                SUM(s.[Fte]) AS [Fte]
-            FROM [data].[StagedAssociations] s
-            JOIN [data].[ExpenseSummary] e ON e.[ExpenseId] = s.[ExpenseId]
-            WHERE s.[Rule] = N'20x'
-            GROUP BY s.[ExpenseSfn], e.[EmployeeId]
-            ORDER BY s.[ExpenseSfn], e.[EmployeeId]
+                [ExpenseSfn] AS [Sfn],
+                [EmployeeId],
+                MAX([EmployeeName]) AS [EmployeeName],
+                COUNT(DISTINCT CASE WHEN [Rule] = N'20x' THEN [AccessionNumber] END) AS [ProjectCount],
+                SUM(CASE WHEN [Rule] = N'20x' THEN [Expenses] ELSE 0 END) AS [Expenses],
+                SUM(CASE WHEN [Rule] = N'20xProrate' THEN [Expenses] ELSE 0 END) AS [ProratedExpenses],
+                SUM([Expenses]) AS [TotalExpenses],
+                SUM(CASE WHEN [Rule] = N'20x' THEN [Fte] ELSE 0 END) AS [Fte],
+                SUM(CASE WHEN [Rule] = N'20xProrate' THEN [Fte] ELSE 0 END) AS [ProratedFte],
+                SUM([Fte]) AS [TotalFte]
+            FROM Shares
+            GROUP BY [ExpenseSfn], [EmployeeId]
+            ORDER BY [ExpenseSfn], [EmployeeId]
             """, cancellationToken))).ToList();
 
         var projectCounts = (await connection.QueryAsync<SfnCountRow>(Command(
@@ -158,20 +184,31 @@ public sealed class AutoAssociationReportService(
         {
             var sfnPis = pis
                 .Where(row => row.Sfn == sfn)
-                .Select(row => new Rule20xPiDto(row.EmployeeId, row.EmployeeName, row.ProjectCount, row.Expenses, row.Fte))
+                .Select(row => new Rule20xPiDto(
+                    row.EmployeeId, row.EmployeeName, row.ProjectCount,
+                    row.Expenses, row.ProratedExpenses, row.TotalExpenses,
+                    row.Fte, row.ProratedFte, row.TotalFte))
                 .ToList();
             sfns.Add(new Rule20xSfnDto(
                 sfn,
                 labels.GetValueOrDefault(sfn),
                 sfnPis.Sum(row => row.Expenses),
+                sfnPis.Sum(row => row.ProratedExpenses),
+                sfnPis.Sum(row => row.TotalExpenses),
                 sfnPis.Sum(row => row.Fte),
+                sfnPis.Sum(row => row.ProratedFte),
+                sfnPis.Sum(row => row.TotalFte),
                 projectCounts.GetValueOrDefault(sfn),
                 sfnPis));
         }
 
-        // Rule 20x follows the employee; a 201/202/205 expense stays
-        // unassociated when the summary row has no employee (AE rows never
-        // do) or the employee owns no project of that SFN.
+        // Rule 20x follows the employee; a 201/202/205 expense is left over
+        // when the summary row has no employee (AE rows never do) or the
+        // employee owns no project of that SFN. A 201/202 leftover is then
+        // pro-rated when rule 20x placed money on the same fund and financial
+        // department; it stays listed here with the number of projects it
+        // went to (0: no match, still unassociated). 205 is never pro-rated,
+        // so its count is null. Rows with no match come first.
         var unassociated = (await connection.QueryAsync<UnassociatedExpenseDto>(Command(
             """
             SELECT
@@ -185,12 +222,20 @@ public sealed class AutoAssociationReportService(
                         WHERE p.[UcpEmployeeId] = e.[EmployeeId] AND p.[Sfn] = e.[ExpenseSfn]
                     ) THEN N'NoProject'
                     ELSE N'NoRuleMatched'
-                END AS [Reason]
+                END AS [Reason],
+                pr.[ProratedProjectCount]
             FROM [data].[ExpenseSummary] e
+            CROSS APPLY
+            (
+                SELECT CASE
+                    WHEN e.[ExpenseSfn] IN ('201', '202') THEN
+                        (SELECT COUNT(*) FROM [data].[StagedAssociations] s WHERE s.[ExpenseId] = e.[ExpenseId] AND s.[Rule] = N'20xProrate')
+                END AS [ProratedProjectCount]
+            ) pr
             WHERE e.[ExpenseSfn] IN ('201', '202', '205')
               AND e.[RuleExclusion] IS NULL
-              AND NOT EXISTS (SELECT 1 FROM [data].[StagedAssociations] s WHERE s.[ExpenseId] = e.[ExpenseId])
-            ORDER BY e.[ExpenseSfn], e.[EmployeeId], e.[ExpenseId]
+              AND NOT EXISTS (SELECT 1 FROM [data].[StagedAssociations] s WHERE s.[ExpenseId] = e.[ExpenseId] AND s.[Rule] <> N'20xProrate')
+            ORDER BY e.[ExpenseSfn], CASE WHEN pr.[ProratedProjectCount] = 0 THEN 0 ELSE 1 END, e.[EmployeeId], e.[ExpenseId]
             """, cancellationToken))).ToList();
 
         return new Rule20xReportDto(sfns, unassociated);
@@ -237,7 +282,8 @@ public sealed class AutoAssociationReportService(
                           AND NOT EXISTS (SELECT 1 FROM [data].[AutoAssociationExcludedProjects] x WHERE x.[AccessionNumber] = p.[AccessionNumber])
                     ) THEN N'ProjectExcluded'
                     ELSE N'NoRuleMatched'
-                END AS [Reason]
+                END AS [Reason],
+                CAST(NULL AS INT) AS [ProratedProjectCount]
             FROM [data].[ExpenseSummary] e
             WHERE e.[ExpenseSfn] = '220' AND NOT EXISTS (SELECT 1 FROM [data].[StagedAssociations] s WHERE s.[ExpenseId] = e.[ExpenseId])
             ORDER BY e.[EmployeeId], e.[ExpenseId]
@@ -246,7 +292,7 @@ public sealed class AutoAssociationReportService(
         return new Rule220ReportDto(projects, unassociated);
     }
 
-    private sealed record Rule20xPiRow(string Sfn, string EmployeeId, string? EmployeeName, int ProjectCount, decimal Expenses, decimal Fte);
+    private sealed record Rule20xPiRow(string Sfn, string EmployeeId, string? EmployeeName, int ProjectCount, decimal Expenses, decimal ProratedExpenses, decimal TotalExpenses, decimal Fte, decimal ProratedFte, decimal TotalFte);
 
     private sealed record SfnCountRow(string Sfn, int ProjectCount);
 

@@ -25,12 +25,12 @@ export const AUTO_ASSOCIATIONS_TABS: AutoAssociationsTab[] = [
   {
     id: 'rule-201',
     label: '201',
-    note: 'Expenses on Hatch funds follow the PI and are prorated equally across the PI’s 201 projects.',
+    note: 'Expenses on Hatch funds follow the PI and are prorated equally across the PI’s 201 projects. What is left is pro-rated by dollars across the 201 projects with PI expenses on the same fund and financial department; rows with no match are highlighted.',
   },
   {
     id: 'rule-202',
     label: '202',
-    note: 'Expenses on Multi-State funds follow the PI and are prorated equally across the PI’s 202 projects.',
+    note: 'Expenses on Multi-State funds follow the PI and are prorated equally across the PI’s 202 projects. What is left is pro-rated by dollars across the 202 projects with PI expenses on the same fund and financial department; rows with no match are highlighted.',
   },
   {
     id: 'rule-204',

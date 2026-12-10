@@ -28,6 +28,19 @@ function makeRows(count: number): TestRow[] {
 }
 
 describe('DataTable', () => {
+  it('applies rowClassName to each body row', () => {
+    render(
+      <DataTable
+        columns={columns}
+        data={makeRows(2)}
+        rowClassName={(row) => (row.name === 'Row 2' ? 'bg-warning/20' : undefined)}
+      />
+    );
+
+    expect(screen.getByText('Row 1').closest('tr')).not.toHaveClass('bg-warning/20');
+    expect(screen.getByText('Row 2').closest('tr')).toHaveClass('bg-warning/20');
+  });
+
   it('keeps existing client-side pagination behavior', async () => {
     const user = userEvent.setup();
 

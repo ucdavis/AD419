@@ -279,7 +279,7 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
         });
         await appDb.SaveChangesAsync();
         var builder = new AutoAssociationBuilder(dataDb, NullLogger<AutoAssociationBuilder>.Instance);
-        var workflow = new WorkflowService(appDb, dataDb, new FakeOrgRReviewSeeder(), builder, new FakeJobCodeClassificationService());
+        var workflow = new WorkflowService(appDb, dataDb, new FakeOrgRReviewSeeder(), builder, new FakeJobCodeClassificationService(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
         var service = new ExpenseReviewService(dataDb, Configuration());
         var details = new ExpenseReviewController(service, new ConfirmedCycleProvider(appDb))
         {

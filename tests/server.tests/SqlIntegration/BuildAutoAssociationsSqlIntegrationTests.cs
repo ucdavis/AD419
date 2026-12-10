@@ -26,7 +26,7 @@ public sealed class BuildAutoAssociationsSqlIntegrationTests(SqlServerDataDbFixt
             new { cycleStart = CycleStart, cycleEnd = CycleEnd });
 
         build.SummaryRows.Should().Be(8);
-        build.AssociationRows.Should().Be(11);
+        build.AssociationRows.Should().Be(14);
         build.ExcludedProjects.Should().Be(2);
         build.Misclassified204Rows.Should().Be(0);
 
@@ -63,7 +63,7 @@ public sealed class BuildAutoAssociationsSqlIntegrationTests(SqlServerDataDbFixt
             JOIN [data].[ExpenseSummary] e ON e.[ExpenseId] = s.[ExpenseId]
             """)).ToList();
 
-        staged.Should().HaveCount(11);
+        staged.Should().HaveCount(14);
         staged.Where(row => row.Rule == "204").Select(row => (row.AccessionNumber, row.Project, row.Expenses)).Should().BeEquivalentTo(
             new[] { ("1000001", "AE-A", 500m), ("1000002", "AE-A", 500m), ("1000007", "AE-B", 300m) });
         staged.Where(row => row.Rule == "20x").Select(row => (row.AccessionNumber, row.Fund, row.Expenses, row.Fte)).Should().BeEquivalentTo(
@@ -72,7 +72,18 @@ public sealed class BuildAutoAssociationsSqlIntegrationTests(SqlServerDataDbFixt
             new[] { ("1000001", "220", 135m, 0.125000m), ("1000003", "220", 135m, 0.125000m), ("1000004", "220", 135m, 0.125000m), ("1000005", "220", 135m, 0.125000m) });
         staged.Should().NotContain(row => row.AccessionNumber == "1000010" || row.AccessionNumber == "1000009");
         staged.Should().NotContain(row => row.Project == "AE-ZZ");
-        staged.Should().NotContain(row => row.Source == "AE" && row.Fund == "F201");
+        staged.Where(row => row.Rule == "20x").Should().NotContain(row => row.Source == "AE");
+
+        // The $90 AE Hatch row has no employee, so rule 20x leaves it. It is
+        // pro-rated by the rule 20x dollars on F201 in D1: 300, 300 and 60.
+        staged.Where(row => row.Rule == "20xProrate")
+            .Select(row => (row.AccessionNumber, row.Source, row.Fund, row.AeProject, row.OrgR, row.ExpenseSfn, row.Expenses, row.Fte))
+            .Should().BeEquivalentTo(new[]
+            {
+                ("1000003", "AE", "F201", "AE-C", "AAAA", "201", 40.9091m, 0m),
+                ("1000004", "AE", "F201", "AE-C", "AAAA", "201", 40.9091m, 0m),
+                ("1000006", "AE", "F201", "AE-C", "AAAA", "201", 8.1818m, 0m),
+            });
     }
 
     [Fact]
@@ -89,7 +100,7 @@ public sealed class BuildAutoAssociationsSqlIntegrationTests(SqlServerDataDbFixt
 
         (await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM [data].[AutoAssociationBuilds]")).Should().Be(1);
         (await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM [data].[ExpenseSummary]")).Should().Be(8);
-        (await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM [data].[StagedAssociations]")).Should().Be(11);
+        (await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM [data].[StagedAssociations]")).Should().Be(14);
 
         await connection.ExecuteAsync("DELETE FROM [data].[Projects]");
         var act = () => connection.ExecuteAsync("EXEC [data].[BuildAutoAssociations] @cycleStart, @cycleEnd", new { cycleStart = CycleStart, cycleEnd = CycleEnd });
@@ -137,7 +148,7 @@ public sealed class BuildAutoAssociationsSqlIntegrationTests(SqlServerDataDbFixt
                 (SELECT SUM([Expenses]) FROM [data].[StagedAssociations]) AS [AssociatedExpenses]
             """;
         var before = await connection.QuerySingleAsync<StagingState>(stateSql);
-        before.Should().Be(new StagingState(before.BuildId, 1, 8, 11, 2, before.AssociatedExpenses));
+        before.Should().Be(new StagingState(before.BuildId, 1, 8, 14, 2, before.AssociatedExpenses));
 
         // The rebuild button reruns the procedure over an existing build. The
         // no OrgR rejection is thrown after the procedure has deleted the old
@@ -453,6 +464,173 @@ public sealed class BuildAutoAssociationsSqlIntegrationTests(SqlServerDataDbFixt
     }
 
     private sealed record AccountRow(string Source, string? Project, string? Account, decimal Expenses, decimal Fte);
+
+    [Fact]
+    public async Task Prorate_splits_leftover_201_and_202_rows_by_rule_20x_dollars_within_fund_and_department()
+    {
+        await fixture.ClearDataTablesAsync();
+        await SeedProrateScenarioAsync();
+
+        await using var connection = new SqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await connection.ExecuteAsync(
+            "EXEC [data].[BuildAutoAssociations] @cycleStart, @cycleEnd",
+            new { cycleStart = CycleStart, cycleEnd = CycleEnd });
+
+        var staged = (await connection.QueryAsync<ProrateRow>(
+            """
+            SELECT s.[Rule], s.[AccessionNumber], s.[Expenses], s.[Fte], e.[Source], e.[Fund], e.[FinancialDepartment], e.[Expenses] AS [SummaryExpenses]
+            FROM [data].[StagedAssociations] s
+            JOIN [data].[ExpenseSummary] e ON e.[ExpenseId] = s.[ExpenseId]
+            """)).ToList();
+
+        staged.Where(row => row.Rule == "20xProrate")
+            .Select(row => (row.Fund, row.FinancialDepartment, row.Source, row.AccessionNumber, row.Expenses, row.Fte))
+            .Should().BeEquivalentTo(new[]
+            {
+                // D1 Hatch: weights 300 and 100; 3000003 nets -50 and gets nothing.
+                ("F201", "D1", "AE",     "3000001", 30m,  0m),
+                ("F201", "D1", "AE",     "3000002", 10m,  0m),
+                ("F201", "D1", "UCPath", "3000001", 15m,  0.150000m),
+                ("F201", "D1", "UCPath", "3000002", 5m,   0.050000m),
+                // D2 Hatch: only 3000002 has money there.
+                ("F201", "D2", "AE",     "3000002", 8m,   0m),
+                // A credit is split like anything else.
+                ("F202", "D1", "AE",     "3000004", -30m, 0m),
+            });
+
+        // D3's only rule 20x money is a credit, F202 has none in D2, and 205
+        // is never pro-rated: those leftovers stay unassociated.
+        staged.Should().NotContain(row => row.Fund == "F201" && row.FinancialDepartment == "D3" && row.Source == "AE");
+        staged.Should().NotContain(row => row.Fund == "F202" && row.FinancialDepartment == "D2");
+        staged.Should().NotContain(row => row.Fund == "F205" && row.Source == "AE");
+
+        // The new rule leaves rule 20x alone: Q3's credit still sits on their project.
+        staged.Where(row => row.Rule == "20x" && row.AccessionNumber == "3000003" && row.FinancialDepartment == "D1")
+            .Select(row => row.Expenses).Should().Equal(-50m);
+
+        var flags = (await connection.QueryAsync<(string FinancialDepartment, byte IsAssociated, byte IsAssociable)>(
+            """
+            SELECT [Financial_Department], [isAssociated], [isAssociable]
+            FROM [data].[v_AssociationsAppExpenses]
+            WHERE [DataSource] = N'AE' AND [Fund] = 'F201' AND [Financial_Department] IN ('D1', 'D3')
+            """)).ToDictionary(row => row.FinancialDepartment);
+        flags["D1"].Should().Be(("D1", (byte)1, (byte)0));
+        flags["D3"].Should().Be(("D3", (byte)0, (byte)1));
+    }
+
+    [Fact]
+    public async Task Prorate_skips_a_group_whose_rule_20x_weights_round_to_zero()
+    {
+        await fixture.ClearDataTablesAsync();
+        await SeedProrateScenarioAsync();
+
+        await using var connection = new SqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        // Q4 splits $0.0001 over three Hatch projects: each share is positive
+        // but rounds to a 0.0000 weight, which must not divide the leftover by zero.
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[SegmentClassifications] ([SegmentType], [Code], [Description], [IncludeInReport], [Sfn])
+            VALUES ('FinancialDepartment', 'D4', 'Dept four', 1, NULL);
+            INSERT INTO [data].[OrgRFinancialDepartments] ([FinancialDepartment], [OrgR]) VALUES ('D4', 'AAAA');
+            INSERT INTO [data].[Projects]
+                ([AccessionNumber], [NifaProjectNumber], [UcpEmployeeId], [Is204], [Sfn], [AEProjectNumber])
+            VALUES
+                ('3000006', 'CA-D-XYZ-3006-H', 'Q4', 0, '201', NULL),
+                ('3000007', 'CA-D-XYZ-3007-H', 'Q4', 0, '201', NULL),
+                ('3000008', 'CA-D-XYZ-3008-H', 'Q4', 0, '201', NULL);
+            INSERT INTO [data].[AETransactions]
+                ([Reference], [Entity], [Fund], [FinancialDepartment], [Account], [Activity], [Purpose], [Project], [PeriodName], [Amount], [ExcludedByDate], [AccountInUcPath])
+            VALUES ('ae-201-d4', '3310', 'F201', 'D4', 'A1', 'AC1', 'P1', 'AE-C', 'Nov-24', 7, 0, 0);
+            INSERT INTO [data].[UcPathTransactions]
+                ([LaborTransactionId], [Entity], [Fund], [FinancialDepartment], [ParentDepartment], [Account],
+                 [Purpose], [Program], [Project], [Activity], [ErnCode], [EmployeeId], [EmployeeName], [PositionNumber], [JobCode],
+                 [Hours], [Amount], [CalculatedFte], [PayPeriodEndDate], [FringeBenefitSalaryCd],
+                 [FiscalYear], [Period], [EmpRcd], [EffSeq], [ExcludedByDate], [AccountNotInAE])
+            VALUES
+                ('ucp-q4-201-d4', '3310', 'F201', 'D4', 'D4', 'A1', 'P1', NULL, 'AE-C', 'AC1', 'REG', 'Q4', 'PI Q4', 'POSQ4', '1234', 10, 0.0001, 0, '2024-11-15', 'S', 2025, '5', 0, 0, 0, 0);
+            """);
+
+        await connection.ExecuteAsync(
+            "EXEC [data].[BuildAutoAssociations] @cycleStart, @cycleEnd",
+            new { cycleStart = CycleStart, cycleEnd = CycleEnd });
+
+        (await connection.ExecuteScalarAsync<int>(
+            """
+            SELECT COUNT(*)
+            FROM [data].[StagedAssociations] s
+            JOIN [data].[ExpenseSummary] e ON e.[ExpenseId] = s.[ExpenseId]
+            WHERE s.[Rule] = N'20xProrate' AND e.[FinancialDepartment] = 'D4'
+            """)).Should().Be(0);
+    }
+
+    private sealed record ProrateRow(string Rule, string AccessionNumber, decimal Expenses, decimal Fte, string Source, string? Fund, string? FinancialDepartment, decimal SummaryExpenses);
+
+    private async Task SeedProrateScenarioAsync()
+    {
+        await using var connection = new SqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[Sfns] ([Sfn], [Label]) VALUES ('201', 'Hatch'), ('202', 'Multi-State'), ('205', 'Animal Health');
+
+            INSERT INTO [data].[SegmentClassifications] ([SegmentType], [Code], [Description], [IncludeInReport], [Sfn])
+            VALUES
+                ('FinancialDepartment', 'D1', 'Dept one', 1, NULL),
+                ('FinancialDepartment', 'D2', 'Dept two', 1, NULL),
+                ('FinancialDepartment', 'D3', 'Dept three', 1, NULL),
+                ('Fund', 'F201', 'Hatch fund', 1, '201'),
+                ('Fund', 'F202', 'Multi-state fund', 1, '202'),
+                ('Fund', 'F205', 'Animal health fund', 1, '205'),
+                ('Account', 'A1', 'Account', 1, NULL),
+                ('Activity', 'AC1', 'Activity', 1, NULL),
+                ('Purpose', 'P1', 'Purpose', 1, NULL),
+                ('Ern', 'REG', 'Regular', 1, NULL);
+
+            INSERT INTO [data].[StaffTypes] ([StaffTypeCode], [FteSfn], [Description]) VALUES ('PROF', '241', 'Professors');
+            INSERT INTO [data].[Titles] ([TitleCode], [StaffTypeCode], [Name]) VALUES ('1234', 'PROF', 'Professor');
+
+            INSERT INTO [data].[OrgRs] ([Code]) VALUES ('AAAA');
+            INSERT INTO [data].[OrgRFinancialDepartments] ([FinancialDepartment], [OrgR]) VALUES ('D1', 'AAAA'), ('D2', 'AAAA'), ('D3', 'AAAA');
+
+            INSERT INTO [data].[Projects]
+                ([AccessionNumber], [NifaProjectNumber], [UcpEmployeeId], [Is204], [Sfn], [AEProjectNumber])
+            VALUES
+                ('3000001', 'CA-D-XYZ-3001-H',  'Q1', 0, '201', NULL),
+                ('3000002', 'CA-D-XYZ-3002-H',  'Q2', 0, '201', NULL),
+                ('3000003', 'CA-D-XYZ-3003-H',  'Q3', 0, '201', NULL),
+                ('3000004', 'CA-D-XYZ-3004-RR', 'Q1', 0, '202', NULL),
+                ('3000005', 'CA-D-XYZ-3005-AH', 'Q1', 0, '205', NULL);
+
+            -- Leftovers rule 20x cannot place: AE rows have no employee and X9 has no project.
+            INSERT INTO [data].[AETransactions]
+                ([Reference], [Entity], [Fund], [FinancialDepartment], [Account], [Activity], [Purpose], [Project], [PeriodName], [Amount], [ExcludedByDate], [AccountInUcPath])
+            VALUES
+                ('ae-201-d1', '3310', 'F201', 'D1', 'A1', 'AC1', 'P1', 'AE-C', 'Nov-24', 40,  0, 0),
+                ('ae-201-d2', '3310', 'F201', 'D2', 'A1', 'AC1', 'P1', 'AE-C', 'Nov-24', 8,   0, 0),
+                ('ae-201-d3', '3310', 'F201', 'D3', 'A1', 'AC1', 'P1', 'AE-C', 'Nov-24', 12,  0, 0),
+                ('ae-202-d1', '3310', 'F202', 'D1', 'A1', 'AC1', 'P1', 'AE-C', 'Nov-24', -30, 0, 0),
+                ('ae-202-d2', '3310', 'F202', 'D2', 'A1', 'AC1', 'P1', 'AE-C', 'Nov-24', 5,   0, 0),
+                ('ae-205-d1', '3310', 'F205', 'D1', 'A1', 'AC1', 'P1', 'AE-C', 'Nov-24', 10,  0, 0);
+
+            INSERT INTO [data].[UcPathTransactions]
+                ([LaborTransactionId], [Entity], [Fund], [FinancialDepartment], [ParentDepartment], [Account],
+                 [Purpose], [Program], [Project], [Activity], [ErnCode], [EmployeeId], [EmployeeName], [PositionNumber], [JobCode],
+                 [Hours], [Amount], [CalculatedFte], [PayPeriodEndDate], [FringeBenefitSalaryCd],
+                 [FiscalYear], [Period], [EmpRcd], [EffSeq], [ExcludedByDate], [AccountNotInAE])
+            VALUES
+                ('ucp-q1-201-d1', '3310', 'F201', 'D1', 'D1', 'A1', 'P1', NULL, 'AE-C', 'AC1', 'REG', 'Q1', 'PI Q1', 'POSQ1', '1234', 10, 300, 0.300000, '2024-11-15', 'S', 2025, '5', 0, 0, 0, 0),
+                ('ucp-q2-201-d1', '3310', 'F201', 'D1', 'D1', 'A1', 'P1', NULL, 'AE-C', 'AC1', 'REG', 'Q2', 'PI Q2', 'POSQ2', '1234', 10, 100, 0.100000, '2024-11-15', 'S', 2025, '5', 0, 0, 0, 0),
+                ('ucp-q3-201-d1', '3310', 'F201', 'D1', 'D1', 'A1', 'P1', NULL, 'AE-C', 'AC1', 'REG', 'Q3', 'PI Q3', 'POSQ3', '1234', 10, -50, 0,        '2024-11-15', 'S', 2025, '5', 0, 0, 0, 0),
+                ('ucp-q2-201-d2', '3310', 'F201', 'D2', 'D2', 'A1', 'P1', NULL, 'AE-C', 'AC1', 'REG', 'Q2', 'PI Q2', 'POSQ2', '1234', 10, 80,  0.080000, '2024-11-15', 'S', 2025, '5', 0, 0, 0, 0),
+                ('ucp-q3-201-d3', '3310', 'F201', 'D3', 'D3', 'A1', 'P1', NULL, 'AE-C', 'AC1', 'REG', 'Q3', 'PI Q3', 'POSQ3', '1234', 10, -25, 0,        '2024-11-15', 'S', 2025, '5', 0, 0, 0, 0),
+                ('ucp-q1-202-d1', '3310', 'F202', 'D1', 'D1', 'A1', 'P1', NULL, 'AE-C', 'AC1', 'REG', 'Q1', 'PI Q1', 'POSQ1', '1234', 10, 200, 0.200000, '2024-11-15', 'S', 2025, '5', 0, 0, 0, 0),
+                ('ucp-q1-205-d1', '3310', 'F205', 'D1', 'D1', 'A1', 'P1', NULL, 'AE-C', 'AC1', 'REG', 'Q1', 'PI Q1', 'POSQ1', '1234', 10, 50,  0.050000, '2024-11-15', 'S', 2025, '5', 0, 0, 0, 0),
+                ('ucp-x9-201-d1', '3310', 'F201', 'D1', 'D1', 'A1', 'P1', NULL, 'AE-C', 'AC1', 'REG', 'X9', 'No Project', 'POSX9', '1234', 10, 20, 0.200000, '2024-11-15', 'S', 2025, '5', 0, 0, 0, 0);
+            """);
+    }
 
     private async Task SeedUnder100ScenarioAsync()
     {

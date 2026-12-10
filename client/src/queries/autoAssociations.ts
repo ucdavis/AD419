@@ -53,6 +53,9 @@ export interface UnassociatedExpense {
   fund: string | null;
   orgR: string;
   project: string | null;
+  // Null where no rule pro-rates the row (204, 205, 220). On a 201 or 202
+  // row, the number of projects it was pro-rated to; 0 when nothing matched.
+  proratedProjectCount: number | null;
   reason: UnassociatedReason;
   source: string;
 }
@@ -63,12 +66,18 @@ export interface Rule204Report {
   unassociated: UnassociatedExpense[];
 }
 
+// expenses and fte are what rule 20x placed by PI; the prorated amounts are
+// leftovers pro-rated onto the PI's projects.
 export interface Rule20xPi {
   employeeId: string;
   employeeName: string | null;
   expenses: number;
   fte: number;
   projectCount: number;
+  proratedExpenses: number;
+  proratedFte: number;
+  totalExpenses: number;
+  totalFte: number;
 }
 
 export interface Rule20xSfn {
@@ -77,7 +86,11 @@ export interface Rule20xSfn {
   label: string | null;
   pis: Rule20xPi[];
   projectCount: number;
+  proratedExpenses: number;
+  proratedFte: number;
   sfn: string;
+  totalExpenses: number;
+  totalFte: number;
 }
 
 export interface Rule20xReport {
