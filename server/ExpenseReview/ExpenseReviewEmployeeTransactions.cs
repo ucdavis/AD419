@@ -92,7 +92,7 @@ public sealed partial class ExpenseReviewService
                 u.[PayPeriodEndDate] AS [TransactionDate], u.[UcEarnEndDate], {{UcPathJournalIdSql("u")}} AS [TransactionId],
                 u.[EmployeeId], u.[EmployeeName], u.[PositionNumber], u.[ErnCode], u.[ErnDescription],
                 CASE u.[FringeBenefitSalaryCd] WHEN 'S' THEN N'Salary' WHEN 'F' THEN N'Fringe' END AS [SalaryFringe],
-                u.[JobCode], u.[Hours], u.[CalculatedFte],
+                u.[JobCode], u.[Hours], u.[CalculatedFte], u.[MonthlyRate],
                 CAST(NULL AS NVARCHAR(30)) AS [AccountingSequenceNumber], CAST(NULL AS BIGINT) AS [SequenceNumberSort],
                 CAST(NULL AS NVARCHAR(1)) AS [JournalName], CAST(NULL AS NVARCHAR(1)) AS [LineDescription],
                 -- Intentionally NULL: the UCPath import does not supply a document type.

@@ -45,6 +45,7 @@ public sealed class UcPathTransactionsImportService
         new("hours", "Hours"),
         new("amount", "Amount"),
         new("pay_rate", "PayRate"),
+        new("monthly_rate", "MonthlyRate"),
         new("calculated_fte", "CalculatedFte"),
         new("pay_period_end_date", "PayPeriodEndDate"),
         new("uc_earn_end_date", "UcEarnEndDate"),
@@ -349,6 +350,15 @@ public sealed class UcPathTransactionsImportService
           AND EFFDT <= ?
         """;
 
+    // Both labor views identify the job row used for the transaction. A missing or
+    // conflicting rate on that exact key stays NULL, including on corrections.
+    internal const string MonthlyRateSql = """
+        (SELECT CASE WHEN MIN(job.MONTHLY_RT) = MAX(job.MONTHLY_RT) THEN MIN(job.MONTHLY_RT) END
+         FROM CAES_HCMODS.PS_JOB_V job
+         WHERE job.EMPLID = labor.EMPLID AND job.EMPL_RCD = labor.EMPL_RCD
+           AND job.EFFDT = labor.EFFDT AND job.EFFSEQ = labor.EFFSEQ)
+        """;
+
     // Column names verified against the warehouse 2026-07-30 (ALL_TAB_COLUMNS for
     // both labor views). PAY_END_DT is the pay period end date used for the window
     // filter; UC_EARN_END_DT is imported for diagnostic display only and must
@@ -386,6 +396,7 @@ public sealed class UcPathTransactionsImportService
             HOURS1 AS hours,
             MONETARY_AMOUNT AS amount,
             CASE WHEN HOURS1 <> 0 THEN MONETARY_AMOUNT / HOURS1 END AS pay_rate,
+            {MonthlyRateSql} AS monthly_rate,
             HOURS1 / {fteDenominatorHours} AS calculated_fte,
             PAY_END_DT AS pay_period_end_date,
             UC_EARN_END_DT AS uc_earn_end_date,
@@ -396,7 +407,7 @@ public sealed class UcPathTransactionsImportService
             TO_CHAR(ACCOUNTING_PERIOD) AS period,
             EMPL_RCD AS emp_rcd,
             EFFSEQ AS eff_seq
-        FROM CAES_HCMODS.PS_UC_LL_SAL_DTL_V
+        FROM CAES_HCMODS.PS_UC_LL_SAL_DTL_V labor
         WHERE BUSINESS_UNIT IN ('DVCMP','UCANR')
           AND OPERATING_UNIT IN ('3310','3110')
           AND DML_IND <> 'D'
@@ -434,6 +445,7 @@ public sealed class UcPathTransactionsImportService
             0 AS hours,
             MONETARY_AMOUNT AS amount,
             CAST(NULL AS DECIMAL(17,4)) AS pay_rate,
+            {MonthlyRateSql} AS monthly_rate,
             0 AS calculated_fte,
             PAY_END_DT AS pay_period_end_date,
             UC_EARN_END_DT AS uc_earn_end_date,
@@ -444,7 +456,7 @@ public sealed class UcPathTransactionsImportService
             TO_CHAR(ACCOUNTING_PERIOD) AS period,
             EMPL_RCD AS emp_rcd,
             EFFSEQ AS eff_seq
-        FROM CAES_HCMODS.PS_UC_LL_FRNG_DTL_V
+        FROM CAES_HCMODS.PS_UC_LL_FRNG_DTL_V labor
         WHERE BUSINESS_UNIT IN ('DVCMP','UCANR')
           AND OPERATING_UNIT IN ('3310','3110')
           AND DML_IND <> 'D'

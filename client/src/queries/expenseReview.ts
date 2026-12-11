@@ -274,6 +274,7 @@ export type ExpenseReviewDetailSortBy =
 
 export type ExpenseReviewEmployeeDetailSortBy =
   | ExpenseReviewDetailSortBy
+  | 'monthlyRate'
   | 'entity'
   | 'financialDepartment'
   | 'fund'
@@ -312,6 +313,7 @@ export interface ExpenseReviewTransactionDetail {
   journalName: string | null;
   journalReference: string | null;
   lineDescription: string | null;
+  monthlyRate?: number | null;
   orgR?: string | null;
   positionNumber: string | null;
   program?: string | null;
