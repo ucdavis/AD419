@@ -52,5 +52,6 @@ CREATE TABLE [data].[UcPathTransactions]
     [AccountNotInAE]         BIT            NULL,
 
     [LoadedAt]               DATETIME2(3)   NULL CONSTRAINT [DF_UcPathTransactions_LoadedAt] DEFAULT (SYSUTCDATETIME()),
+    [MonthlyRate]            DECIMAL(18, 3) NULL,       -- monthly compensation on the transaction's effective-dated UCPath job record
     CONSTRAINT [PK_UcPathTransactions] PRIMARY KEY CLUSTERED ([LaborTransactionId])
 );

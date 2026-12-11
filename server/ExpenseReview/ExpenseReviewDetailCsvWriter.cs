@@ -54,11 +54,11 @@ public static class ExpenseReviewDetailCsvWriter
             new("Report status", row => row.ReportStatus),
             new("Report FTE contribution", row => Number(row.ReportFteContribution)),
         ];
-        columns.AddRange(DetailColumns("UCP"));
+        columns.AddRange(DetailColumns("UCP", includeMonthlyRate: true));
         return CsvExportWriter.WriteAsync(output, rows, columns, cancellationToken);
     }
 
-    private static IReadOnlyList<CsvExportColumn<ExpenseReviewTransactionDetailDto>> DetailColumns(string source)
+    private static IReadOnlyList<CsvExportColumn<ExpenseReviewTransactionDetailDto>> DetailColumns(string source, bool includeMonthlyRate = false)
     {
         List<CsvExportColumn<ExpenseReviewTransactionDetailDto>> columns =
         [
@@ -95,6 +95,8 @@ public static class ExpenseReviewDetailCsvWriter
             ]);
         }
         columns.Add(new("Amount", row => Number(row.Amount)));
+        if (includeMonthlyRate)
+            columns.Add(new("Monthly Rate", row => Number(row.MonthlyRate)));
         columns.Add(new("Exclusion reasons", row => string.Join("; ", row.ExclusionReasons.Select(reason => reason.Label))));
         return columns;
     }

@@ -28,6 +28,7 @@ public static class ExpenseReviewEmployeeTransactionsParser
     public static readonly IReadOnlyDictionary<string, string> SortColumns =
         new Dictionary<string, string>(ExpenseReviewGroupTransactionsParser.SortColumns, StringComparer.OrdinalIgnoreCase)
         {
+            ["monthlyRate"] = "MonthlyRate",
             ["entity"] = "Entity",
             ["financialDepartment"] = "FinancialDepartment",
             ["fund"] = "Fund",

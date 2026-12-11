@@ -66,6 +66,7 @@ function response(url: URL): ExpenseReviewEmployeeTransactionsResponse {
       : [
           {
             ...transaction,
+            monthlyRate: scope === 'all' ? null : 4321.9876,
             transactionId: scope === 'all' ? 'PJ456' : 'SCT123',
           },
         ],
@@ -171,6 +172,7 @@ describe('FTE employee transactions', () => {
       'UC Earn End Date',
       'Transaction ID',
       'Salary/fringe',
+      'Monthly Rate',
       'Calculated FTE',
       'Report FTE contribution',
       'Financial Dept',
@@ -183,6 +185,9 @@ describe('FTE employee transactions', () => {
     }
     expect(within(dialog).getByText('2024-09-30')).toBeInTheDocument();
     expect(within(dialog).getByText('2024-10-15')).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole('cell', { name: '$4,321.9876' })
+    ).toBeInTheDocument();
     expect(
       within(dialog).queryByRole('columnheader', { name: 'Entity' })
     ).not.toBeInTheDocument();
@@ -268,6 +273,8 @@ describe('FTE employee transactions', () => {
       ).toBeDisabled();
       releaseAll.resolve();
       await within(dialog).findByText('PJ456');
+      const amountCell = within(dialog).getByRole('cell', { name: '$100.00' });
+      expect(amountCell.nextElementSibling).toHaveTextContent('—');
       expect(
         within(dialog).getByText('All in-cycle rows: 70 transactions · $300.00')
       ).toBeInTheDocument();
@@ -290,12 +297,21 @@ describe('FTE employee transactions', () => {
       );
       await within(dialog).findByText('PJ456');
       await user.click(
+        within(dialog).getByRole('columnheader', { name: 'Monthly Rate' })
+      );
+      await waitFor(() =>
+        expect(requests.at(-1)?.searchParams.get('detailSortBy')).toBe(
+          'monthlyRate'
+        )
+      );
+      await within(dialog).findByText('PJ456');
+      await user.click(
         within(dialog).getByRole('button', { name: 'Export transactions CSV' })
       );
       await within(dialog).findByRole('alert');
       expect(exports[0].searchParams.get('scope')).toBe('all');
       expect(exports[0].searchParams.get('search')).toBe('PJ456');
-      expect(exports[0].searchParams.get('detailSortBy')).toBe('ucEarnEndDate');
+      expect(exports[0].searchParams.get('detailSortBy')).toBe('monthlyRate');
       expect(exports[0].searchParams.has('page')).toBe(false);
       expect(
         within(dialog).getByText('Report FTE: 1.300000')

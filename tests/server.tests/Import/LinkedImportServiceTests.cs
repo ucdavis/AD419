@@ -181,10 +181,35 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
         rows.Should().Equal(("OLD", "T1", "40"));
     }
 
+    [Fact]
+    public async Task Monthly_rate_lookup_matches_the_exact_historical_job_without_multiplying_labor_rows()
+    {
+        await using var connection = await OpenConnectionAsync();
+        var lookup = UcPathTransactionsImportService.MonthlyRateSql.Replace("CAES_HCMODS.PS_JOB_V", "jobs");
+        var rates = await connection.QueryAsync<decimal?>($"""
+            WITH jobs AS (
+                SELECT * FROM (VALUES
+                    ('E1', 0, '20241001', 0, 5800.125), ('E1', 0, '20241001', 1, 5850),
+                    ('E1', 0, '20241101', 0, 6200),     ('E1', 0, '20241101', 0, 6200),
+                    ('E2', 0, '20241001', 0, 6500),     ('E1', 1, '20241001', 0, 7000),
+                    ('E1', 0, '20241201', 0, 6200),     ('E1', 0, '20241201', 0, 6300)
+                ) j(EMPLID, EMPL_RCD, EFFDT, EFFSEQ, MONTHLY_RT)
+            )
+            SELECT {lookup}
+            FROM (VALUES
+                (1, 'E1', 0, '20241001', 0), (2, 'E1', 0, '20241101', 0),
+                (3, 'E1', 0, '20241001', 1), (4, 'E1', 0, '20240901', 0),
+                (5, 'E1', 0, '20241201', 0)
+            ) labor(rowNumber, EMPLID, EMPL_RCD, EFFDT, EFFSEQ)
+            ORDER BY labor.rowNumber;
+            """);
+        rates.Should().Equal(5800.125m, 6200m, 5850m, null, null);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task UcPath_import_bulk_copies_dates_for_salary_and_fringe_then_applies_enrichment(bool hasEarnEndDate)
+    public async Task UcPath_import_bulk_copies_dates_and_monthly_rates_then_applies_enrichment(bool hasEarnEndDate)
     {
         await fixture.ClearDataTablesAsync();
         await using var connection = await OpenConnectionAsync();
@@ -198,11 +223,13 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             """);
 
         DateTime? earnEndDate = hasEarnEndDate ? new DateTime(2024, 9, 30) : null;
+        var salary = UcPathTransactionTable();
+        AddUcPathTransactionRow(salary, "SALARY-1", "E01", "1234", earnEndDate: earnEndDate, monthlyRate: 5800.125m);
+        AddUcPathTransactionRow(salary, "SALARY-2", "E01", "1234", payEndDate: new DateTime(2024, 11, 30), monthlyRate: 6200m);
+        var fringe = UcPathTransactionTable();
+        AddUcPathTransactionRow(fringe, "FRINGE-1", "XXX", DBNull.Value, earnEndDate: earnEndDate);
         var linkedServer = new FakeLinkedServerQueryExecutor(
-            UcPathTransactionRows("SALARY-1", "E01", "1234", earnEndDate),
-            UcPathTransactionRows("FRINGE-1", "XXX", DBNull.Value, earnEndDate),
-            EmployeeNameRows(),
-            JobCodeRows());
+            salary, fringe, EmployeeNameRows(), JobCodeRows());
         await using var db = fixture.CreateDataDbContext();
         var invalidator = new RecordingExpenseReviewFilterCacheInvalidator();
         var service = new UcPathTransactionsImportService(
@@ -215,13 +242,14 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
         var rowsImported = await service.ImportAsync(new DateOnly(2024, 10, 1), new DateOnly(2025, 9, 30), CancellationToken.None);
 
         invalidator.Calls.Should().Be(1);
-        rowsImported.Should().Be(2);
-        var rows = (await connection.QueryAsync<(string Id, string? EmployeeName, string? JobCode, DateTime PayEndDate, DateTime? EarnEndDate)>(
-            "SELECT [LaborTransactionId], [EmployeeName], [JobCode], [PayPeriodEndDate], [UcEarnEndDate] FROM [data].[UcPathTransactions] ORDER BY [LaborTransactionId];"))
+        rowsImported.Should().Be(3);
+        var rows = (await connection.QueryAsync<(string Id, string? EmployeeName, string? JobCode, DateTime PayEndDate, DateTime? EarnEndDate, decimal? MonthlyRate)>(
+            "SELECT [LaborTransactionId], [EmployeeName], [JobCode], [PayPeriodEndDate], [UcEarnEndDate], [MonthlyRate] FROM [data].[UcPathTransactions] ORDER BY [LaborTransactionId];"))
             .ToList();
         rows.Should().BeEquivalentTo([
-            ("FRINGE-1", "Example Employee", "5678", new DateTime(2024, 10, 31), earnEndDate),
-            ("SALARY-1", "Example Employee", "1234", new DateTime(2024, 10, 31), earnEndDate),
+            ("FRINGE-1", "Example Employee", "5678", new DateTime(2024, 10, 31), earnEndDate, (decimal?)null),
+            ("SALARY-1", "Example Employee", "1234", new DateTime(2024, 10, 31), earnEndDate, (decimal?)5800.125m),
+            ("SALARY-2", "Example Employee", "1234", new DateTime(2024, 11, 30), (DateTime?)null, (decimal?)6200m),
         ]);
         linkedServer.Calls.Should().HaveCount(4);
         linkedServer.Calls.Select(call => call.CommandText).Should().ContainInOrder(
@@ -555,13 +583,6 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
         return table;
     }
 
-    private static DataTable UcPathTransactionRows(string id, string ernCode, object jobCode, DateTime? earnEndDate)
-    {
-        var table = UcPathTransactionTable();
-        AddUcPathTransactionRow(table, id, ernCode, jobCode, earnEndDate: earnEndDate);
-        return table;
-    }
-
     private static DataTable UcPathTransactionTable() =>
         Table(
             ("labor_transaction_id", typeof(string)),
@@ -584,6 +605,7 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             ("hours", typeof(decimal)),
             ("amount", typeof(decimal)),
             ("pay_rate", typeof(decimal)),
+            ("monthly_rate", typeof(decimal)),
             ("calculated_fte", typeof(decimal)),
             ("pay_period_end_date", typeof(DateTime)),
             ("uc_earn_end_date", typeof(DateTime)),
@@ -603,7 +625,9 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
         string purpose = "P1",
         object? task = null,
         string project = "PR204",
-        DateTime? earnEndDate = null)
+        DateTime? earnEndDate = null,
+        DateTime? payEndDate = null,
+        decimal? monthlyRate = null)
     {
         table.Rows.Add(
             id,
@@ -626,8 +650,9 @@ public sealed class LinkedImportServiceTests(SqlServerDataDbFixture fixture)
             80m,
             100m,
             1.25m,
+            (object?)monthlyRate ?? DBNull.Value,
             0.5m,
-            new DateTime(2024, 10, 31),
+            payEndDate ?? new DateTime(2024, 10, 31),
             (object?)earnEndDate ?? DBNull.Value,
             ernCode == "XXX" ? "F" : "S",
             100m,

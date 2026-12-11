@@ -2085,6 +2085,9 @@ describe('Expense Review transaction details', () => {
       expect(within(dialog).getByRole('columnheader', { name: /Pay End Date/ })).toBeInTheDocument();
       expect(within(dialog).getByRole('columnheader', { name: 'UC Earn End Date' })).toBeInTheDocument();
       expect(
+        within(dialog).queryByRole('columnheader', { name: 'Monthly Rate' })
+      ).not.toBeInTheDocument();
+      expect(
         within(dialog).getByRole('columnheader', { name: 'Employee name' })
       ).toBeInTheDocument();
       expect(

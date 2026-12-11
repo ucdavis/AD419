@@ -143,7 +143,7 @@ public sealed partial class ExpenseReviewService
         ErnDescription = row.ErnDescription, SalaryFringe = row.SalaryFringe, JobCode = row.JobCode,
         Hours = row.Hours, CalculatedFte = row.CalculatedFte, AccountingSequenceNumber = row.AccountingSequenceNumber,
         JournalName = row.JournalName, LineDescription = row.LineDescription, DocumentType = row.DocumentType,
-        JournalReference = row.JournalReference, Amount = row.Amount,
+        JournalReference = row.JournalReference, Amount = row.Amount, MonthlyRate = row.MonthlyRate,
         Entity = row.Entity, FinancialDepartment = row.FinancialDepartment, Fund = row.Fund,
         Account = row.Account, Project = row.Project, Purpose = row.Purpose, Program = row.Program,
         Activity = row.Activity, OrgR = row.OrgR, ExpenseSfn = row.ExpenseSfn, FteSfn = row.FteSfn,

@@ -127,7 +127,7 @@ public partial class ExpenseReviewControllerTests
         ExpenseReviewEmployeeTransactionsParser.TryParse("E1", new(), out var defaults, out _).Should().BeTrue();
         defaults.Should().Be(new ExpenseReviewEmployeeTransactionsRequest("E1", "report", 1, 25,
             "transactionDate", false, null));
-        foreach (var sort in new[] { "employeeId", "transactionId", "ucEarnEndDate", "reportFteContribution", "reportStatus", "financialDepartment" })
+        foreach (var sort in new[] { "employeeId", "transactionId", "ucEarnEndDate", "monthlyRate", "reportFteContribution", "reportStatus", "financialDepartment" })
         {
             ExpenseReviewEmployeeTransactionsParser.TryParse("E1", new()
             {

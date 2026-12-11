@@ -47,7 +47,7 @@ export const defaultDetailVisibility = (
     ).map((id) => [id, false])
   );
 
-const currency = (amount: number | null) =>
+const currency = (amount: number | null | undefined) =>
   amount == null
     ? '—'
     : amount.toLocaleString('en-US', {
@@ -69,6 +69,13 @@ function detailColumns(
     cell: ({ row }) => row.original[id] ?? '—',
     header,
     id,
+  });
+  const currencyField = (
+    id: 'amount' | 'monthlyRate',
+    header: string
+  ): ColumnDef<ExpenseReviewTransactionDetail> => ({
+    ...field(id, header),
+    cell: ({ row }) => currency(row.original[id]),
   });
   return [
     {
@@ -116,12 +123,10 @@ function detailColumns(
           field('journalName', 'Journal name'),
           field('lineDescription', 'Line description'),
         ]),
-    {
-      ...field('amount', 'Amount'),
-      cell: ({ row }) => currency(row.original.amount),
-    },
+    currencyField('amount', 'Amount'),
     ...(employee
       ? [
+          currencyField('monthlyRate', 'Monthly Rate'),
           field('calculatedFte', 'Calculated FTE'),
           field('reportFteContribution', 'Report FTE contribution'),
           field('reportStatus', 'Report status'),

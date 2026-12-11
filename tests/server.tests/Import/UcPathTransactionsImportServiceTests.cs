@@ -87,6 +87,7 @@ public class UcPathTransactionsImportServiceTests
         query.Should().Contain("JOURNAL_ID || '_' || JOURNAL_LINE || '_' || UC_ADDL_SEQ");
         query.Should().Contain("HOURS1 AS hours");
         query.Should().Contain("MONETARY_AMOUNT AS amount");
+        query.Should().Contain(UcPathTransactionsImportService.MonthlyRateSql + " AS monthly_rate");
         // JOBCODE holds 6-char values like '003252'; the title code is the last 4
         query.Should().Contain("SUBSTR(JOBCODE, -4)");
         query.Should().Contain("UC_EARNCD_DESCR), '') AS ern_description");
@@ -116,6 +117,7 @@ public class UcPathTransactionsImportServiceTests
 
         query.Should().Contain("JOURNAL_ID || '_' || JOURNAL_LINE || '_' || UC_ADDL_SEQ");
         query.Should().Contain("MONETARY_AMOUNT AS amount");
+        query.Should().Contain(UcPathTransactionsImportService.MonthlyRateSql + " AS monthly_rate");
         // the fringe view has no JOBCODE; enrichment backfills it
         query.Should().Contain("CAST(NULL AS VARCHAR2(24)) AS job_code");
         query.Should().Contain("CAST(NULL AS VARCHAR2(120)) AS ern_description");

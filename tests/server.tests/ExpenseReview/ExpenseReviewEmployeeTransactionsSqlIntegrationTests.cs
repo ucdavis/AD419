@@ -124,6 +124,32 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
         await AssertCsvMatchesAsync(service, request, report);
     }
 
+    [Theory]
+    [InlineData("report", 9)]
+    [InlineData("all", 12)]
+    public async Task Monthly_rate_follows_each_transaction_through_sorting_and_csv(string scope, int expectedCount)
+    {
+        await SeedAsync();
+        await using var connection = new SqlConnection(fixture.ConnectionString);
+        await connection.ExecuteAsync("""
+            UPDATE [data].[UcPathTransactions] SET [MonthlyRate] = 9500.1250 WHERE [LaborTransactionId] = @early;
+            UPDATE [data].[UcPathTransactions] SET [MonthlyRate] = 10500.7500 WHERE [LaborTransactionId] = @later;
+            """, new { early = MainId, later = OtherDepartmentId });
+
+        var service = CreateService();
+        var request = Request(scope) with { SortBy = "monthlyRate" };
+        var report = (await service.GetEmployeeTransactionsAsync(Cycle(), request, CancellationToken.None)).Response!;
+
+        report.TransactionCount.Should().Be(expectedCount);
+        report.ReportFte.Should().Be(1.55m);
+        report.Rows[0].Id.Should().Be(MainId);
+        report.Rows[0].MonthlyRate.Should().Be(9500.125m);
+        report.Rows[1].Id.Should().Be(OtherDepartmentId);
+        report.Rows[1].MonthlyRate.Should().Be(10500.75m);
+        report.Rows.Skip(2).Should().OnlyContain(row => row.MonthlyRate == null);
+        await AssertCsvMatchesAsync(service, request, report);
+    }
+
     [Fact]
     public async Task Employee_details_and_export_keep_the_built_job_sfns_until_rebuild()
     {
@@ -375,6 +401,7 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
         using var csv = new CsvHelper.CsvReader(new StreamReader(output), CultureInfo.InvariantCulture);
         await csv.ReadAsync();
         csv.ReadHeader();
+        csv.HeaderRecord.Should().NotContain("Monthly Rate");
         (await csv.ReadAsync()).Should().BeTrue();
         csv.GetField("Employee ID").Should().Be("E1");
         csv.GetField("Transaction ID").Should().Be("PJ200");
@@ -435,6 +462,10 @@ public sealed class ExpenseReviewEmployeeTransactionsSqlIntegrationTests(SqlServ
             csv.GetField("Labor transaction ID").Should().Be(row.Id);
             csv.GetField("FTE SFN").Should().Be(row.FteSfn ?? "");
             row.Amount.Should().Be(csv.GetField<decimal>("Amount"));
+            if (row.MonthlyRate.HasValue)
+                csv.GetField<decimal>("Monthly Rate").Should().Be(row.MonthlyRate.Value);
+            else
+                csv.GetField("Monthly Rate").Should().BeEmpty();
             csv.GetField<decimal>("Report FTE").Should().Be(report.ReportFte);
             row.ReportFteContribution.Should().Be(csv.GetField<decimal>("Report FTE contribution"));
         }

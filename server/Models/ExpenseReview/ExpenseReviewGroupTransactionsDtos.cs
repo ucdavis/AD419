@@ -50,6 +50,7 @@ public record ExpenseReviewTransactionDetailDto
     public string? DocumentType { get; init; }
     public string? JournalReference { get; init; }
     public decimal? Amount { get; init; }
+    public decimal? MonthlyRate { get; init; }
     // Employee details span chartfield groups; group details keep their existing header context.
     public string? Entity { get; init; }
     public string? FinancialDepartment { get; init; }
