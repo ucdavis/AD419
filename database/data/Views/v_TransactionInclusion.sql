@@ -9,12 +9,11 @@ AS
 --   ExcludedByDate = 0 (NULL fails closed);
 --   AE: AccountInUcPath = 0; UCPath: AccountNotInAE = 0 (NULL fails closed);
 --   the financial department, fund, account and activity are classified
---   included (unclassified fails closed), except FinancialDeptExempt: an
---   ExpenseSfn 204 row whose AE project is on a 204 project in the cycle
---   project list passes the financial department check, unless the
---   department code starts with 100 (still checked). 204 projects are
---   reported wherever their expenses land in the financial system; rows of
---   other SFNs on the same AE project keep the department check;
+--   included (unclassified fails closed), except FinancialDeptExempt: any
+--   row whose AE project is on a 204 project in the cycle project list,
+--   whatever its fund or SFN, passes the financial department check, unless
+--   the department code starts with 100 (still checked). 204 projects are
+--   reported wherever their expenses land in the financial system;
 --   the purpose is classified included, or PurposeExempt: the fund is 13U02
 --   (State Appropriations) or the AE project is on a 204 project in the cycle
 --   project list. Both are reported regardless of purpose;
@@ -86,11 +85,11 @@ Classified AS
     SELECT
         t.*,
         CASE
-            WHEN p204.[AEProjectNumber] IS NOT NULL AND t.[ExpenseSfn] = '204' AND t.[FinancialDepartment] NOT LIKE '100%' THEN CAST(1 AS BIT)
+            WHEN p204.[AEProjectNumber] IS NOT NULL AND t.[FinancialDepartment] NOT LIKE '100%' THEN CAST(1 AS BIT)
             ELSE fd.[IncludeInReport]
         END AS [FinancialDeptIncludeInReport],
         CAST(CASE
-            WHEN p204.[AEProjectNumber] IS NOT NULL AND t.[ExpenseSfn] = '204' AND t.[FinancialDepartment] NOT LIKE '100%' THEN 1
+            WHEN p204.[AEProjectNumber] IS NOT NULL AND t.[FinancialDepartment] NOT LIKE '100%' THEN 1
             ELSE 0
         END AS BIT) AS [FinancialDeptExempt],
         fu.[IncludeInReport] AS [FundIncludeInReport],

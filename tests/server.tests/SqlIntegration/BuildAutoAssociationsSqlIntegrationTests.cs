@@ -711,7 +711,7 @@ public sealed class BuildAutoAssociationsSqlIntegrationTests(SqlServerDataDbFixt
             FROM [data].[AETransactions] a
             JOIN [data].[v_TransactionInclusion] i ON i.[Source] = N'AE' AND i.[AeTransactionId] = a.[Id]
             WHERE a.[Reference] = 'ae-201-on-204'
-            """)).Should().Be((false, false));
+            """)).Should().Be((true, true));
 
         await connection.ExecuteAsync(
             "EXEC [data].[BuildAutoAssociations] @cycleStart, @cycleEnd",
@@ -719,7 +719,7 @@ public sealed class BuildAutoAssociationsSqlIntegrationTests(SqlServerDataDbFixt
 
         var summary = (await connection.QueryAsync<(string FinancialDepartment, string OrgR, decimal Expenses)>(
             "SELECT [FinancialDepartment], [OrgR], [Expenses] FROM [data].[ExpenseSummary]")).ToList();
-        summary.Should().BeEquivalentTo(new[] { ("D1", "AAAA", 500m), ("XOUT01", "BBBB", 300m) });
+        summary.Should().BeEquivalentTo(new[] { ("D1", "AAAA", 500m), ("XOUT01", "BBBB", 300m), ("XOUT01", "BBBB", 25m) });
         (await connection.ExecuteScalarAsync<decimal>(
             "SELECT SUM([Expenses]) FROM [data].[StagedAssociations] WHERE [Rule] = N'204' AND [AccessionNumber] = '5000001'")).Should().Be(800m);
     }
