@@ -114,6 +114,7 @@ public sealed class AutoAssociationReportService(
                 CAST(NULL AS INT) AS [ProratedProjectCount]
             FROM [data].[ExpenseSummary] e
             WHERE e.[ExpenseSfn] = '204'
+              AND (e.[RuleExclusion] IS NULL OR e.[RuleExclusion] <> N'W106Travel')
               AND NOT EXISTS (SELECT 1 FROM [data].[StagedAssociations] s WHERE s.[ExpenseId] = e.[ExpenseId])
             ORDER BY e.[Project], e.[ExpenseId]
             """, cancellationToken))).ToList();
@@ -128,7 +129,9 @@ public sealed class AutoAssociationReportService(
 
         // A rule 20x share belongs to the expense's employee. A pro-rated
         // share belongs to the PI who owns the receiving project, which is
-        // always one of the projects rule 20x placed money on.
+        // always one of the projects rule 20x placed money on. An Override
+        // share also belongs to the receiving project's PI and counts with
+        // the rule 20x amounts, since it is placed on the project in full.
         var pis = (await connection.QueryAsync<Rule20xPiRow>(Command(
             """
             WITH ProjectPis AS
@@ -149,17 +152,17 @@ public sealed class AutoAssociationReportService(
                 SELECT s.[ExpenseSfn], p.[UcpEmployeeId], CAST(NULL AS NVARCHAR(100)), s.[AccessionNumber], s.[Rule], s.[Expenses], s.[Fte]
                 FROM [data].[StagedAssociations] s
                 JOIN ProjectPis p ON p.[AccessionNumber] = s.[AccessionNumber]
-                WHERE s.[Rule] = N'20xProrate'
+                WHERE s.[Rule] IN (N'20xProrate', N'Override')
             )
             SELECT
                 [ExpenseSfn] AS [Sfn],
                 [EmployeeId],
                 MAX([EmployeeName]) AS [EmployeeName],
-                COUNT(DISTINCT CASE WHEN [Rule] = N'20x' THEN [AccessionNumber] END) AS [ProjectCount],
-                SUM(CASE WHEN [Rule] = N'20x' THEN [Expenses] ELSE 0 END) AS [Expenses],
+                COUNT(DISTINCT CASE WHEN [Rule] IN (N'20x', N'Override') THEN [AccessionNumber] END) AS [ProjectCount],
+                SUM(CASE WHEN [Rule] IN (N'20x', N'Override') THEN [Expenses] ELSE 0 END) AS [Expenses],
                 SUM(CASE WHEN [Rule] = N'20xProrate' THEN [Expenses] ELSE 0 END) AS [ProratedExpenses],
                 SUM([Expenses]) AS [TotalExpenses],
-                SUM(CASE WHEN [Rule] = N'20x' THEN [Fte] ELSE 0 END) AS [Fte],
+                SUM(CASE WHEN [Rule] IN (N'20x', N'Override') THEN [Fte] ELSE 0 END) AS [Fte],
                 SUM(CASE WHEN [Rule] = N'20xProrate' THEN [Fte] ELSE 0 END) AS [ProratedFte],
                 SUM([Fte]) AS [TotalFte]
             FROM Shares
@@ -171,7 +174,7 @@ public sealed class AutoAssociationReportService(
             """
             SELECT [ExpenseSfn] AS [Sfn], COUNT(DISTINCT [AccessionNumber]) AS [ProjectCount]
             FROM [data].[StagedAssociations]
-            WHERE [Rule] = N'20x'
+            WHERE [Rule] IN (N'20x', N'Override')
             GROUP BY [ExpenseSfn]
             """, cancellationToken))).ToDictionary(row => row.Sfn, row => row.ProjectCount);
 
@@ -206,7 +209,7 @@ public sealed class AutoAssociationReportService(
         // when the summary row has no employee (AE rows never do) or the
         // employee owns no project of that SFN. A 201/202 leftover is then
         // pro-rated when rule 20x placed money on the same fund and financial
-        // department; it stays listed here with the number of projects it
+        // department, or failing that on the same fund; it stays listed here with the number of projects it
         // went to (0: no match, still unassociated). 205 is never pro-rated,
         // so its count is null. Rows with no match come first.
         var unassociated = (await connection.QueryAsync<UnassociatedExpenseDto>(Command(
@@ -285,7 +288,9 @@ public sealed class AutoAssociationReportService(
                 END AS [Reason],
                 CAST(NULL AS INT) AS [ProratedProjectCount]
             FROM [data].[ExpenseSummary] e
-            WHERE e.[ExpenseSfn] = '220' AND NOT EXISTS (SELECT 1 FROM [data].[StagedAssociations] s WHERE s.[ExpenseId] = e.[ExpenseId])
+            WHERE e.[ExpenseSfn] = '220'
+              AND (e.[RuleExclusion] IS NULL OR e.[RuleExclusion] <> N'W106Travel')
+              AND NOT EXISTS (SELECT 1 FROM [data].[StagedAssociations] s WHERE s.[ExpenseId] = e.[ExpenseId])
             ORDER BY e.[EmployeeId], e.[ExpenseId]
             """, cancellationToken))).ToList();
 
@@ -383,11 +388,89 @@ public sealed class AutoAssociationReportService(
             FROM [data].[ExpenseSummary] e
             LEFT JOIN [data].[ChartSegments] cs ON cs.[SegmentName] = 'FinancialDepartment' AND cs.[Code] = e.[FinancialDepartment]
             LEFT JOIN [data].[Sfns] sf ON sf.[Sfn] = e.[ExpenseSfn]
+            -- W106 travel is reported outside the report.
+            WHERE e.[RuleExclusion] IS NULL OR e.[RuleExclusion] <> N'W106Travel'
             GROUP BY e.[OrgR], e.[FinancialDepartment], cs.[Description], e.[ExpenseSfn], sf.[Label], e.[FteSfn]
             ORDER BY e.[OrgR], e.[FinancialDepartment], e.[ExpenseSfn], e.[FteSfn]
             """, cancellationToken));
         return rows.ToList();
     }
+
+    // W106 travel: the summary rows the build set aside (Multi-State funds
+    // 21013 to 21016 with no AE project) and the included cycle transactions
+    // behind them, for the email that reports them outside the report. The
+    // transaction filter repeats the build's W106 rule and cycle window.
+    public async Task<W106TravelReportDto> GetW106TravelAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        var total = await connection.ExecuteScalarAsync<decimal>(Command(
+            """
+            SELECT COALESCE(SUM([Expenses]), 0)
+            FROM [data].[ExpenseSummary]
+            WHERE [RuleExclusion] = N'W106Travel'
+            """, cancellationToken));
+
+        var transactions = (await connection.QueryAsync<W106TravelTransactionRow>(Command(
+            """
+            DECLARE @cycleStart DATE, @cycleEnd DATE;
+            SELECT TOP (1) @cycleStart = [CycleStart], @cycleEnd = [CycleEnd]
+            FROM [data].[AutoAssociationBuilds]
+            ORDER BY [BuildId] DESC;
+
+            SELECT
+                N'AE' AS [Source],
+                CAST(a.[Id] AS NVARCHAR(125)) AS [TransactionId],
+                CAST(a.[JournalAcctDate] AS DATETIME2) AS [Date],
+                a.[PeriodName] AS [AccountingPeriod],
+                a.[Fund], a.[FinancialDepartment], a.[Account], a.[AccountDescription], a.[Activity],
+                CAST(NULL AS NVARCHAR(100)) AS [EmployeeName],
+                a.[JournalLineDescription] AS [Description],
+                COALESCE(a.[Amount], 0) AS [Amount]
+            FROM [data].[AETransactions] a
+            JOIN [data].[v_TransactionInclusion] i ON i.[Source] = N'AE' AND i.[AeTransactionId] = a.[Id]
+            WHERE i.[Included] = 1
+              AND a.[Fund] IN ('21013', '21014', '21015', '21016')
+              AND a.[Project] = '0000000'
+              AND TRY_CONVERT(DATE, CONCAT('01-', a.[PeriodName]), 6) BETWEEN @cycleStart AND @cycleEnd
+
+            UNION ALL
+
+            SELECT
+                N'UCPath',
+                u.[LaborTransactionId],
+                u.[PayPeriodEndDate],
+                FORMAT(u.[PayPeriodEndDate], 'MMM-yy', 'en-US'),
+                u.[Fund], u.[FinancialDepartment], u.[Account], CAST(NULL AS NVARCHAR(400)), u.[Activity],
+                u.[EmployeeName],
+                u.[ErnDescription],
+                u.[Amount]
+            FROM [data].[UcPathTransactions] u
+            JOIN [data].[v_TransactionInclusion] i ON i.[Source] = N'UCPath' AND i.[LaborTransactionId] = u.[LaborTransactionId]
+            WHERE i.[Included] = 1
+              AND u.[Fund] IN ('21013', '21014', '21015', '21016')
+              AND u.[Project] = '0000000'
+              AND CAST(u.[PayPeriodEndDate] AS DATE) BETWEEN @cycleStart AND @cycleEnd
+            ORDER BY [Fund], [Date], [TransactionId];
+            """, cancellationToken)))
+            .Select(row => new W106TravelTransactionDto(
+                row.Source,
+                row.TransactionId,
+                row.Date is null ? null : DateOnly.FromDateTime(row.Date.Value),
+                row.AccountingPeriod,
+                row.Fund,
+                row.FinancialDepartment,
+                row.Account,
+                row.AccountDescription,
+                row.Activity,
+                row.EmployeeName,
+                row.Description,
+                row.Amount))
+            .ToList();
+
+        return new W106TravelReportDto(total, transactions);
+    }
+
+    private sealed record W106TravelTransactionRow(string Source, string TransactionId, DateTime? Date, string? AccountingPeriod, string? Fund, string? FinancialDepartment, string? Account, string? AccountDescription, string? Activity, string? EmployeeName, string? Description, decimal Amount);
 
     internal async Task<SqlConnection> OpenAsync(CancellationToken cancellationToken)
     {

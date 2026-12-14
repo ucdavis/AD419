@@ -143,6 +143,28 @@ export interface PreAssociationTotal {
   sfnLabel: string | null;
 }
 
+// One included cycle transaction behind the W106 travel rows the build set
+// aside. total is what the build set aside; it matches the transactions' sum.
+export interface W106TravelTransaction {
+  account: string | null;
+  accountDescription: string | null;
+  accountingPeriod: string | null;
+  activity: string | null;
+  amount: number;
+  date: string | null;
+  description: string | null;
+  employeeName: string | null;
+  financialDepartment: string | null;
+  fund: string | null;
+  source: string;
+  transactionId: string;
+}
+
+export interface W106TravelReport {
+  total: number;
+  transactions: W106TravelTransaction[];
+}
+
 export const AUTO_ASSOCIATIONS_KEYS = {
   build: ['autoAssociations', 'build'] as const,
   excluded: ['autoAssociations', 'excluded'] as const,
@@ -152,6 +174,7 @@ export const AUTO_ASSOCIATIONS_KEYS = {
   rule20x: ['autoAssociations', 'rule20x'] as const,
   rule220: ['autoAssociations', 'rule220'] as const,
   totals: ['autoAssociations', 'totals'] as const,
+  w106: ['autoAssociations', 'w106'] as const,
 };
 
 export const REBUILD_AUTO_ASSOCIATIONS_MUTATION_KEY = ['autoAssociations', 'rebuild'] as const;
@@ -225,4 +248,10 @@ export const preAssociationTotalsQueryOptions = () =>
   queryOptions({
     queryFn: ({ signal }) => report<PreAssociationTotal[]>('/api/autoassociations/pre-association-totals', signal),
     queryKey: AUTO_ASSOCIATIONS_KEYS.totals,
+  });
+
+export const w106TravelQueryOptions = () =>
+  queryOptions({
+    queryFn: ({ signal }) => report<W106TravelReport>('/api/autoassociations/w106-travel', signal),
+    queryKey: AUTO_ASSOCIATIONS_KEYS.w106,
   });

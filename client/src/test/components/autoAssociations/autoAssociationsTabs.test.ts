@@ -14,6 +14,7 @@ describe('autoAssociationsTabs', () => {
       'rule-204',
       'rule-205',
       'rule-220',
+      'w106',
       'excluded',
       'fte',
       'pi-fte',

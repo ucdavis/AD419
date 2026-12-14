@@ -15,4 +15,8 @@ public sealed record Rule204ReportDto(IReadOnlyList<AssociatedProjectDto> Projec
 public sealed record Rule20xPiDto(string EmployeeId, string? EmployeeName, int ProjectCount, decimal Expenses, decimal ProratedExpenses, decimal TotalExpenses, decimal Fte, decimal ProratedFte, decimal TotalFte);
 public sealed record Rule20xSfnDto(string Sfn, string? Label, decimal Expenses, decimal ProratedExpenses, decimal TotalExpenses, decimal Fte, decimal ProratedFte, decimal TotalFte, int ProjectCount, IReadOnlyList<Rule20xPiDto> Pis);
 public sealed record Rule20xReportDto(IReadOnlyList<Rule20xSfnDto> Sfns, IReadOnlyList<UnassociatedExpenseDto> Unassociated);
+/// <summary>One included cycle transaction behind the W106 travel rows. Date is the AE journal accounting date or the UCPath pay period end date. Description is the AE journal line description, or the earnings code description on UCPath.</summary>
+public sealed record W106TravelTransactionDto(string Source, string TransactionId, DateOnly? Date, string? AccountingPeriod, string? Fund, string? FinancialDepartment, string? Account, string? AccountDescription, string? Activity, string? EmployeeName, string? Description, decimal Amount);
+/// <summary>Total is what the build set aside (ExpenseSummary rows flagged W106Travel); it matches the sum of the transactions.</summary>
+public sealed record W106TravelReportDto(decimal Total, IReadOnlyList<W106TravelTransactionDto> Transactions);
 public sealed record Rule220ReportDto(IReadOnlyList<AssociatedProjectDto> Projects, IReadOnlyList<UnassociatedExpenseDto> Unassociated);

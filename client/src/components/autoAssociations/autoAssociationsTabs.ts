@@ -6,6 +6,7 @@ export type AutoAssociationsTabId =
   | 'rule-204'
   | 'rule-205'
   | 'rule-220'
+  | 'w106'
   | 'excluded'
   | 'fte'
   | 'pi-fte'
@@ -25,17 +26,17 @@ export const AUTO_ASSOCIATIONS_TABS: AutoAssociationsTab[] = [
   {
     id: 'rule-201',
     label: '201',
-    note: 'Expenses on Hatch funds follow the PI and are prorated equally across the PI’s 201 projects. What is left is pro-rated by dollars across the 201 projects with PI expenses on the same fund and financial department; rows with no match are highlighted.',
+    note: 'Expenses on Hatch funds follow the PI and are prorated equally across the PI’s 201 projects. What is left is pro-rated by dollars across the 201 projects with PI expenses on the same fund and financial department, or on the same fund when the department has none; rows with no match are highlighted.',
   },
   {
     id: 'rule-202',
     label: '202',
-    note: 'Expenses on Multi-State funds follow the PI and are prorated equally across the PI’s 202 projects. What is left is pro-rated by dollars across the 202 projects with PI expenses on the same fund and financial department; rows with no match are highlighted.',
+    note: 'Expenses on Multi-State funds follow the PI and are prorated equally across the PI’s 202 projects. What is left is pro-rated by dollars across the 202 projects with PI expenses on the same fund and financial department, or on the same fund when the department has none. GLABAE0726 expenses in 9ABAE02 on funds 21015 and 21016 go to CA-D-BAE-2958-RR. W106 travel is set aside on its own tab. Rows with no match are highlighted.',
   },
   {
     id: 'rule-204',
     label: '204',
-    note: 'Expenses on a 204 AE project go to that project. The remainder shows 204 expenses no rule could place, including misclassified rows.',
+    note: 'Expenses on a 204 AE project go to that project, whatever financial department they sit in (except departments starting with 100). The remainder shows 204 expenses no rule could place, including misclassified rows.',
   },
   {
     id: 'rule-205',
@@ -46,6 +47,11 @@ export const AUTO_ASSOCIATIONS_TABS: AutoAssociationsTab[] = [
     id: 'rule-220',
     label: '220',
     note: 'State Appropriations (13U02) payroll with FTE line 241 is prorated across all of the PI’s projects. Other 13U02 spending is listed below for manual association.',
+  },
+  {
+    id: 'w106',
+    label: 'W106 Travel',
+    note: 'Multi-State travel on funds 21013 to 21016 with no AE project (0000000). It is reported to NIFA by email, outside the report: no rule associates it, the final report leaves it out, and Pre-association totals do not count it.',
   },
   {
     id: 'excluded',
@@ -65,7 +71,7 @@ export const AUTO_ASSOCIATIONS_TABS: AutoAssociationsTab[] = [
   {
     id: 'totals',
     label: 'Pre-association totals',
-    note: 'Included expenses and FTE by OrgR, financial department, fund SFN and job SFN before any association. Use it to spot anything far off.',
+    note: 'Included expenses and FTE by OrgR, financial department, fund SFN and job SFN before any association, leaving out W106 travel. Use it to spot anything far off.',
   },
 ];
 

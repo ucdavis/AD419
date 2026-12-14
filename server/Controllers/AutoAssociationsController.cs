@@ -48,6 +48,10 @@ public sealed class AutoAssociationsController(
     public Task<IActionResult> PreAssociationTotals(CancellationToken cancellationToken) =>
         ReportAsync(reports.GetPreAssociationTotalsAsync, cancellationToken);
 
+    [HttpGet("w106-travel")]
+    public Task<IActionResult> W106Travel(CancellationToken cancellationToken) =>
+        ReportAsync(reports.GetW106TravelAsync, cancellationToken);
+
     // Reruns the build for the current cycle so changes made upstream after
     // OrgR Review completed (a job code assigned a line, say) reach the
     // reports without reopening a stage. Stage statuses are not touched. The

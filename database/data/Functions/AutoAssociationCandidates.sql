@@ -7,8 +7,8 @@ RETURN
     -- against the eligible projects: the cycle project list minus
     -- AutoAssociationExcludedProjects. Called once by BuildAutoAssociations
     -- after AutoAssociationExcludedProjects is filled. Rules run in order (204,
-    -- 20x, 220, then the 20x pro-rate of what 20x left); an expense taken by
-    -- an earlier rule is skipped by later ones. Summary rows with a
+    -- 20x, 220, the one-off Override, then the 20x pro-rate of what 20x left);
+    -- an expense taken by an earlier rule is skipped by later ones. Summary rows with a
     -- RuleExclusion never participate. The NOT EXISTS chain between rules is
     -- defensive: v_TransactionSfn gives fund 13U02 an unconditional 220, so a
     -- row can never qualify for both 204 and 220. Field Station and CE
@@ -77,13 +77,45 @@ RETURN
           AND NOT EXISTS (SELECT 1 FROM Rule204 r WHERE r.[ExpenseId] = s.[ExpenseId])
           AND NOT EXISTS (SELECT 1 FROM Rule20x r WHERE r.[ExpenseId] = s.[ExpenseId])
     ),
+    -- Override: a one-off rule agreed with the department for this cycle.
+    -- Expenses on AE project GLABAE0726, financial department 9ABAE02, funds
+    -- 21015 and 21016, that no earlier rule took, go in full to
+    -- CA-D-BAE-2958-RR (accession 7011977). Skipped when that project is not
+    -- eligible (not on the project list, or excluded under $100).
+    RuleOverride AS
+    (
+        SELECT s.[ExpenseId], CAST(N'Override' AS NVARCHAR(10)) AS [Rule], s.[OrgR], s.[Project] AS [AeProject], m.[AccessionNumber],
+               s.[ExpenseSfn], s.[Expenses], s.[Fte], s.[FteSfn]
+        FROM Summary s
+        JOIN (SELECT DISTINCT [AccessionNumber] FROM Eligible WHERE [AccessionNumber] = '7011977') m ON 1 = 1
+        WHERE s.[Source] IN (N'AE', N'UCPath')
+          AND s.[Project] = 'GLABAE0726'
+          AND s.[FinancialDepartment] = '9ABAE02'
+          AND s.[Fund] IN ('21015', '21016')
+          AND NOT EXISTS (SELECT 1 FROM Rule204 r WHERE r.[ExpenseId] = s.[ExpenseId])
+          AND NOT EXISTS (SELECT 1 FROM Rule20x r WHERE r.[ExpenseId] = s.[ExpenseId])
+          AND NOT EXISTS (SELECT 1 FROM Rule220 r WHERE r.[ExpenseId] = s.[ExpenseId])
+    ),
     -- Rule 20x pro-rate: a 201/202 row no earlier rule took is split across the
     -- projects rule 20x placed money on with the same fund SFN, financial
     -- department and fund, weighted by each project's rule 20x dollars there.
-    -- Only projects with a positive total count, so no weight is negative.
-    -- Dollars and FTE both follow the dollar weights. Both weights are cast to
-    -- DECIMAL(19, 4) and the multiply comes first, so SQL Server keeps at
-    -- least 6 decimal places before the final cast.
+    -- When rule 20x placed nothing on that fund and department, the row falls
+    -- back to the projects rule 20x placed money on with the same fund SFN and
+    -- fund, in any department, weighted the same way. Both levels are labeled
+    -- 20xProrate. Only projects with a positive total count, so no weight is
+    -- negative. Dollars and FTE both follow the dollar weights. Both weights
+    -- are cast to DECIMAL(19, 4) and the multiply comes first, so SQL Server
+    -- keeps at least 6 decimal places before the final cast.
+    ProrateLeftover AS
+    (
+        SELECT s.*
+        FROM Summary s
+        WHERE s.[Source] IN (N'AE', N'UCPath') AND s.[ExpenseSfn] IN ('201', '202')
+          AND NOT EXISTS (SELECT 1 FROM Rule204 r WHERE r.[ExpenseId] = s.[ExpenseId])
+          AND NOT EXISTS (SELECT 1 FROM Rule20x r WHERE r.[ExpenseId] = s.[ExpenseId])
+          AND NOT EXISTS (SELECT 1 FROM Rule220 r WHERE r.[ExpenseId] = s.[ExpenseId])
+          AND NOT EXISTS (SELECT 1 FROM RuleOverride r WHERE r.[ExpenseId] = s.[ExpenseId])
+    ),
     ProrateWeights AS
     (
         SELECT w.[ExpenseSfn], w.[FinancialDepartment], w.[Fund], w.[AccessionNumber], w.[Weight],
@@ -105,13 +137,37 @@ RETURN
     (
         SELECT s.[ExpenseId], CAST(N'20xProrate' AS NVARCHAR(10)) AS [Rule], s.[OrgR], s.[Project] AS [AeProject], w.[AccessionNumber],
                s.[ExpenseSfn], s.[Expenses] * w.[Weight] / w.[GroupWeight] AS [Expenses], s.[Fte] * w.[Weight] / w.[GroupWeight] AS [Fte], s.[FteSfn]
-        FROM Summary s
+        FROM ProrateLeftover s
         JOIN ProrateWeights w
             ON w.[ExpenseSfn] = s.[ExpenseSfn] AND w.[FinancialDepartment] = s.[FinancialDepartment] AND w.[Fund] = s.[Fund]
-        WHERE s.[Source] IN (N'AE', N'UCPath') AND s.[ExpenseSfn] IN ('201', '202')
-          AND NOT EXISTS (SELECT 1 FROM Rule204 r WHERE r.[ExpenseId] = s.[ExpenseId])
-          AND NOT EXISTS (SELECT 1 FROM Rule20x r WHERE r.[ExpenseId] = s.[ExpenseId])
-          AND NOT EXISTS (SELECT 1 FROM Rule220 r WHERE r.[ExpenseId] = s.[ExpenseId])
+    ),
+    ProrateFundWeights AS
+    (
+        SELECT w.[ExpenseSfn], w.[Fund], w.[AccessionNumber], w.[Weight],
+               CAST(SUM(w.[Weight]) OVER (PARTITION BY w.[ExpenseSfn], w.[Fund]) AS DECIMAL(19, 4)) AS [GroupWeight]
+        FROM
+        (
+            SELECT s.[ExpenseSfn], s.[Fund], r.[AccessionNumber],
+                   CAST(SUM(r.[Expenses]) AS DECIMAL(19, 4)) AS [Weight]
+            FROM Rule20x r
+            JOIN Summary s ON s.[ExpenseId] = r.[ExpenseId]
+            WHERE s.[ExpenseSfn] IN ('201', '202')
+            GROUP BY s.[ExpenseSfn], s.[Fund], r.[AccessionNumber]
+            HAVING CAST(SUM(r.[Expenses]) AS DECIMAL(19, 4)) > 0
+        ) w
+    ),
+    Rule20xProrateFund AS
+    (
+        SELECT s.[ExpenseId], CAST(N'20xProrate' AS NVARCHAR(10)) AS [Rule], s.[OrgR], s.[Project] AS [AeProject], w.[AccessionNumber],
+               s.[ExpenseSfn], s.[Expenses] * w.[Weight] / w.[GroupWeight] AS [Expenses], s.[Fte] * w.[Weight] / w.[GroupWeight] AS [Fte], s.[FteSfn]
+        FROM ProrateLeftover s
+        JOIN ProrateFundWeights w
+            ON w.[ExpenseSfn] = s.[ExpenseSfn] AND w.[Fund] = s.[Fund]
+        WHERE NOT EXISTS
+        (
+            SELECT 1 FROM ProrateWeights d
+            WHERE d.[ExpenseSfn] = s.[ExpenseSfn] AND d.[FinancialDepartment] = s.[FinancialDepartment] AND d.[Fund] = s.[Fund]
+        )
     )
     SELECT [ExpenseId], [Rule], [OrgR], [AeProject], [AccessionNumber], [ExpenseSfn],
            CAST([Expenses] AS DECIMAL(19, 4)) AS [Expenses], CAST([Fte] AS DECIMAL(9, 6)) AS [Fte], [FteSfn]
@@ -120,6 +176,8 @@ RETURN
         SELECT * FROM Rule204
         UNION ALL SELECT * FROM Rule20x
         UNION ALL SELECT * FROM Rule220
+        UNION ALL SELECT * FROM RuleOverride
         UNION ALL SELECT * FROM Rule20xProrate
+        UNION ALL SELECT * FROM Rule20xProrateFund
     ) candidates
 );
