@@ -725,6 +725,55 @@ public sealed class BuildAutoAssociationsSqlIntegrationTests(SqlServerDataDbFixt
     }
 
     [Fact]
+    public async Task The_204_department_exemption_and_orgr_follow_the_effective_project_sfn_not_is204()
+    {
+        await fixture.ClearDataTablesAsync();
+
+        await using var connection = new SqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[Sfns] ([Sfn], [Label]) VALUES ('204', 'Grants'), ('201', 'Hatch');
+            INSERT INTO [data].[SegmentClassifications] ([SegmentType], [Code], [Description], [IncludeInReport], [Sfn])
+            VALUES
+                ('FinancialDepartment', 'XOUT01', 'Excluded dept', 0, NULL),
+                ('Fund', 'F204', 'Grant fund', 1, '204'),
+                ('Account', 'A1', 'Account', 1, NULL),
+                ('Activity', 'AC1', 'Activity', 1, NULL),
+                ('Purpose', 'P1', 'Purpose', 1, NULL);
+            INSERT INTO [data].[OrgRs] ([Code]) VALUES ('BBBB');
+            INSERT INTO [data].[OrgRNifaDepartments] ([NifaDepartment], [OrgR]) VALUES ('FST', 'BBBB');
+            INSERT INTO [data].[Projects]
+                ([AccessionNumber], [NifaProjectNumber], [UcpEmployeeId], [Is204], [Sfn], [AEProjectNumber])
+            VALUES
+                ('5000001', 'CA-D-FST-2001-H',  'E1', 0, '204', 'AE-CORRECTED'),
+                ('5000002', 'CA-D-FST-2002-CG', 'E2', 1, '201', 'AE-DEMOTED');
+            INSERT INTO [data].[AETransactions]
+                ([Reference], [Entity], [Fund], [FinancialDepartment], [Account], [Activity], [Purpose], [Project], [PeriodName], [Amount], [ExcludedByDate], [AccountInUcPath])
+            VALUES
+                ('ae-corrected', '3310', 'F204', 'XOUT01', 'A1', 'AC1', 'P1', 'AE-CORRECTED', 'Nov-24', 300, 0, 0),
+                ('ae-demoted',   '3310', 'F204', 'XOUT01', 'A1', 'AC1', 'P1', 'AE-DEMOTED',   'Nov-24', 200, 0, 0);
+            """);
+
+        var rows = (await connection.QueryAsync<(string Reference, bool Included, bool FinancialDeptExempt, string? OrgR)>(
+            """
+            SELECT a.[Reference], i.[Included], i.[FinancialDeptExempt], o.[OrgR]
+            FROM [data].[AETransactions] a
+            JOIN [data].[v_TransactionInclusion] i ON i.[Source] = N'AE' AND i.[AeTransactionId] = a.[Id]
+            JOIN [data].[v_TransactionOrgR] o ON o.[Source] = N'AE' AND o.[AeTransactionId] = a.[Id]
+            """)).ToDictionary(row => row.Reference);
+        rows["ae-corrected"].Should().Be(("ae-corrected", true, true, (string?)"BBBB"));
+        rows["ae-demoted"].Should().Be(("ae-demoted", false, false, (string?)null));
+
+        await connection.ExecuteAsync(
+            "EXEC [data].[BuildAutoAssociations] @cycleStart, @cycleEnd",
+            new { cycleStart = CycleStart, cycleEnd = CycleEnd });
+
+        (await connection.ExecuteScalarAsync<decimal>(
+            "SELECT SUM([Expenses]) FROM [data].[StagedAssociations] WHERE [Rule] = N'204' AND [AccessionNumber] = '5000001'")).Should().Be(300m);
+    }
+
+    [Fact]
     public async Task Prorate_skips_a_group_whose_rule_20x_weights_round_to_zero()
     {
         await fixture.ClearDataTablesAsync();

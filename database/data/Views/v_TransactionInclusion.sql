@@ -25,6 +25,10 @@ AS
 --   reported; last year's step 9 deleted these rows. A 204 row with no AE
 --   project is left alone, as last year's delete did.
 --
+-- A 204 project is a cycle project whose effective SFN is 204: Projects.Sfn,
+-- which carries Project Identification's SFN override. Rule 204 picks projects
+-- the same way. The imported Is204 flag is not used; it can disagree.
+--
 -- ErnIncludeInReport is exposed but is not part of Included: an excluded ERN
 -- code removes a UCPath row's FTE from totals, never its dollars.
 --
@@ -117,7 +121,7 @@ Classified AS
     (
         SELECT TOP (1) p.[AEProjectNumber]
         FROM [data].[Projects] p
-        WHERE p.[Is204] = 1 AND p.[AEProjectNumber] = t.[Project]
+        WHERE p.[Sfn] = '204' AND p.[AEProjectNumber] = t.[Project]
     ) p204
     LEFT JOIN [data].[SegmentClassifications] fd
         ON fd.[SegmentType] = 'FinancialDepartment' AND fd.[Code] = t.[FinancialDepartment]

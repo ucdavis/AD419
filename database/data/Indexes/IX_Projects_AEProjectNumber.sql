@@ -2,4 +2,4 @@
 -- Without this index SQL Server builds an index spool over Projects on every Expense Review query.
 CREATE NONCLUSTERED INDEX [IX_Projects_AEProjectNumber]
     ON [data].[Projects] ([AEProjectNumber])
-    INCLUDE ([Is204]);
+    INCLUDE ([Sfn]);

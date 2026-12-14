@@ -15,14 +15,15 @@ AS
 -- FinancialDeptExempt), so their department may never have been seeded for
 -- OrgR Review. The project's OrgR is its NIFA department segment (characters
 -- 6-8) through OrgRNifaDepartments, as in v_ProjXOrgR. An AE project on
--- several 204 projects with different OrgRs takes the lowest.
+-- several 204 projects with different OrgRs takes the lowest. A 204 project
+-- is one whose effective SFN (Projects.Sfn) is 204, as in v_TransactionInclusion.
 WITH Project204OrgR AS
 (
     SELECT p.[AEProjectNumber], MIN(n.[OrgR]) AS [OrgR]
     FROM [data].[Projects] p
     JOIN [data].[OrgRNifaDepartments] n
         ON n.[NifaDepartment] = SUBSTRING(p.[NifaProjectNumber], 6, 3)
-    WHERE p.[Is204] = 1
+    WHERE p.[Sfn] = '204'
       AND p.[AEProjectNumber] IS NOT NULL
       AND n.[OrgR] IS NOT NULL
     GROUP BY p.[AEProjectNumber]
