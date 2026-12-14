@@ -139,7 +139,7 @@ BEGIN
     INSERT INTO [data].[StagedAssociations]
         ([ExpenseId], [Rule], [OrgR], [AeProject], [AccessionNumber], [ExpenseSfn], [Expenses], [Fte], [FteSfn])
     SELECT [ExpenseId], [Rule], [OrgR], [AeProject], [AccessionNumber], [ExpenseSfn], [Expenses], [Fte], [FteSfn]
-    FROM [data].[AutoAssociationCandidates]();
+    FROM [data].[AutoAssociationCandidates](@cycleStart, @cycleEnd);
 
     INSERT INTO [data].[AutoAssociationBuilds]
         ([CycleStart], [CycleEnd], [SummaryRows], [AssociationRows], [ExcludedProjects], [Misclassified204Rows])

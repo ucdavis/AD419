@@ -1,4 +1,8 @@
-CREATE FUNCTION [data].[AutoAssociationCandidates]()
+CREATE FUNCTION [data].[AutoAssociationCandidates]
+(
+    @cycleStart DATE,
+    @cycleEnd DATE
+)
 RETURNS TABLE
 AS
 RETURN
@@ -77,7 +81,8 @@ RETURN
           AND NOT EXISTS (SELECT 1 FROM Rule204 r WHERE r.[ExpenseId] = s.[ExpenseId])
           AND NOT EXISTS (SELECT 1 FROM Rule20x r WHERE r.[ExpenseId] = s.[ExpenseId])
     ),
-    -- Override: a one-off rule agreed with the department for this cycle.
+    -- Override: a one-off rule agreed with the department for the 2025-26
+    -- cycle (federal fiscal year 2026) only; any other cycle skips it.
     -- Expenses on AE project GLABAE0726, financial department 9ABAE02, funds
     -- 21015 and 21016, that no earlier rule took, go in full to
     -- CA-D-BAE-2958-RR (accession 7011977). Skipped when that project is not
@@ -88,7 +93,8 @@ RETURN
                s.[ExpenseSfn], s.[Expenses], s.[Fte], s.[FteSfn]
         FROM Summary s
         JOIN (SELECT DISTINCT [AccessionNumber] FROM Eligible WHERE [AccessionNumber] = '7011977') m ON 1 = 1
-        WHERE s.[Source] IN (N'AE', N'UCPath')
+        WHERE @cycleStart = '2025-10-01' AND @cycleEnd = '2026-09-30'
+          AND s.[Source] IN (N'AE', N'UCPath')
           AND s.[Project] = 'GLABAE0726'
           AND s.[FinancialDepartment] = '9ABAE02'
           AND s.[Fund] IN ('21015', '21016')

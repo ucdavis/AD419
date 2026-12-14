@@ -575,14 +575,22 @@ public sealed class BuildAutoAssociationsSqlIntegrationTests(SqlServerDataDbFixt
             INSERT INTO [data].[AETransactions]
                 ([Reference], [Entity], [Fund], [FinancialDepartment], [Account], [Activity], [Purpose], [Project], [PeriodName], [Amount], [ExcludedByDate], [AccountInUcPath])
             VALUES
-                ('ae-bae-15',       '3310', '21015', '9ABAE02', 'A1', 'AC1', 'P1', 'GLABAE0726', 'Nov-24', 100, 0, 0),
-                ('ae-bae-16',       '3310', '21016', '9ABAE02', 'A1', 'AC1', 'P1', 'GLABAE0726', 'Dec-24', 40,  0, 0),
-                ('ae-bae-otherdept','3310', '21015', 'D1',      'A1', 'AC1', 'P1', 'GLABAE0726', 'Nov-24', 9,   0, 0);
+                ('ae-bae-15',       '3310', '21015', '9ABAE02', 'A1', 'AC1', 'P1', 'GLABAE0726', 'Nov-25', 100, 0, 0),
+                ('ae-bae-16',       '3310', '21016', '9ABAE02', 'A1', 'AC1', 'P1', 'GLABAE0726', 'Dec-25', 40,  0, 0),
+                ('ae-bae-otherdept','3310', '21015', 'D1',      'A1', 'AC1', 'P1', 'GLABAE0726', 'Nov-25', 9,   0, 0),
+                ('ae-bae-15-fy25',  '3310', '21015', '9ABAE02', 'A1', 'AC1', 'P1', 'GLABAE0726', 'Nov-24', 70,  0, 0);
             """);
 
+        // The override is agreed for the 2025-26 cycle only.
         await connection.ExecuteAsync(
             "EXEC [data].[BuildAutoAssociations] @cycleStart, @cycleEnd",
             new { cycleStart = CycleStart, cycleEnd = CycleEnd });
+        (await connection.ExecuteScalarAsync<int>(
+            "SELECT COUNT(*) FROM [data].[StagedAssociations] WHERE [Rule] = N'Override' OR [AccessionNumber] = '7011977'")).Should().Be(0);
+
+        await connection.ExecuteAsync(
+            "EXEC [data].[BuildAutoAssociations] @cycleStart, @cycleEnd",
+            new { cycleStart = new DateTime(2025, 10, 1), cycleEnd = new DateTime(2026, 9, 30) });
 
         var staged = (await connection.QueryAsync<ProrateRow>(
             """
