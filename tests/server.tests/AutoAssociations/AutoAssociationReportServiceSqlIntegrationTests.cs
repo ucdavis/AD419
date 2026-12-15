@@ -372,9 +372,9 @@ public sealed class AutoAssociationReportServiceSqlIntegrationTests(SqlServerDat
             INSERT INTO [data].[AETransactions]
                 ([Reference], [Entity], [Fund], [FinancialDepartment], [Account], [Activity], [Purpose], [Project], [PeriodName], [JournalAcctDate], [JournalLineDescription], [Amount], [ExcludedByDate], [AccountInUcPath])
             VALUES
-                ('ae-w106-a', '3310', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000', 'Nov-24', '2024-11-12', 'W106 meeting airfare', 120, 0, 0),
-                ('ae-w106-b', '3310', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000', 'Dec-24', '2024-12-03', 'W106 meeting hotel', 80, 0, 0),
-                ('ae-w106-out', '3310', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000', 'Dec-23', '2023-12-03', 'Before the cycle', 999, 0, 0);
+                ('ae-w106-a', '3310', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000000', 'Nov-24', '2024-11-12', 'W106 meeting airfare', 120, 0, 0),
+                ('ae-w106-b', '3310', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000000', 'Dec-24', '2024-12-03', 'W106 meeting hotel', 80, 0, 0),
+                ('ae-w106-out', '3310', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000000', 'Dec-23', '2023-12-03', 'Before the cycle', 999, 0, 0);
             EXEC [data].[BuildAutoAssociations] @cycleStart, @cycleEnd;
             """,
             new { cycleStart = CycleStart, cycleEnd = CycleEnd });
@@ -403,27 +403,26 @@ public sealed class AutoAssociationReportServiceSqlIntegrationTests(SqlServerDat
             VALUES ('Fund', '21014', 'Multi-state 14', 1, '202');
             INSERT INTO [data].[AETransactions]
                 ([Reference], [Entity], [Fund], [FinancialDepartment], [Account], [Activity], [Purpose], [Project], [PeriodName], [JournalAcctDate], [JournalLineDescription], [Amount], [ExcludedByDate], [AccountInUcPath])
-            VALUES ('ae-w106-a', '3310', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000', 'Nov-24', '2024-11-12', 'W106 meeting airfare', 120, 0, 0);
-            -- November pay posted in fiscal 2025 period 6: accounting period Dec-24.
+            VALUES ('ae-w106-a', '3310', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000000', 'Nov-24', '2024-11-12', 'W106 meeting airfare', 120, 0, 0);
+            -- Payroll on the same fund and project is not travel, so it is not listed.
             INSERT INTO [data].[UcPathTransactions]
                 ([LaborTransactionId], [Entity], [Fund], [FinancialDepartment], [ParentDepartment], [Account],
                  [Purpose], [Program], [Project], [Activity], [ErnCode], [EmployeeId], [EmployeeName], [PositionNumber], [JobCode],
                  [Hours], [Amount], [CalculatedFte], [PayPeriodEndDate], [FringeBenefitSalaryCd],
                  [FiscalYear], [Period], [EmpRcd], [EffSeq], [ExcludedByDate], [AccountNotInAE])
             VALUES
-                ('ucp-w106-nov', '3310', '21014', 'D1', 'D1', 'A1', 'P1', NULL, '0000000', 'AC1', 'REG', 'E7', 'Traveler', 'POS7', '3300', 0, 50, 0, '2024-11-30', 'S', 2025, '6', 0, 0, 0, 0);
+                ('ucp-w106-nov', '3310', '21014', 'D1', 'D1', 'A1', 'P1', NULL, '0000000000', 'AC1', 'REG', 'E7', 'Traveler', 'POS7', '3300', 0, 50, 0, '2024-11-30', 'S', 2025, '6', 0, 0, 0, 0);
             EXEC [data].[BuildAutoAssociations] @cycleStart, @cycleEnd;
             INSERT INTO [data].[AETransactions]
                 ([Reference], [Entity], [Fund], [FinancialDepartment], [Account], [Activity], [Purpose], [Project], [PeriodName], [JournalAcctDate], [JournalLineDescription], [Amount], [ExcludedByDate], [AccountInUcPath])
-            VALUES ('ae-w106-late', '3110', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000', 'Dec-24', '2024-12-03', 'Imported after the build', 80, 0, 0);
+            VALUES ('ae-w106-late', '3110', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000000', 'Dec-24', '2024-12-03', 'Imported after the build', 80, 0, 0);
             """,
             new { cycleStart = CycleStart, cycleEnd = CycleEnd });
 
         var report = await CreateService().GetW106TravelAsync(CancellationToken.None);
-        report.Total.Should().Be(170m);
+        report.Total.Should().Be(120m);
         report.Transactions.Select(t => (t.Source, t.Date, t.AccountingPeriod, t.Amount)).Should().Equal(
-            ("AE", new DateOnly(2024, 11, 12), "Nov-24", 120m),
-            ("UCPath", new DateOnly(2024, 11, 30), "Dec-24", 50m));
+            ("AE", new DateOnly(2024, 11, 12), "Nov-24", 120m));
 
         // A build made before the W106 rule flagged nothing: nothing to list.
         await connection.ExecuteAsync("UPDATE [data].[ExpenseSummary] SET [RuleExclusion] = NULL WHERE [RuleExclusion] = N'W106Travel';");

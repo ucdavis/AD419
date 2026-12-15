@@ -104,16 +104,18 @@ BEGIN
       );
 
     -- W106 travel: Multi-State travel on funds 21013 to 21016 with no AE
-    -- project (0000000) is reported to NIFA outside the report, by email. It
+    -- project (0000000000) is reported to NIFA outside the report, by email. It
     -- stays in the summary so the W106 Travel tab can list it, but no rule
     -- associates it and the final report leaves it out
-    -- (v_AssociationsAppExpenses).
+    -- (v_AssociationsAppExpenses). AE rows only: payroll on these funds is not
+    -- travel and stays in the report with its FTE.
     UPDATE s
     SET [RuleExclusion] = N'W106Travel'
     FROM [data].[ExpenseSummary] s
     WHERE s.[RuleExclusion] IS NULL
+      AND s.[Source] = N'AE'
       AND s.[Fund] IN ('21013', '21014', '21015', '21016')
-      AND s.[Project] = '0000000';
+      AND s.[Project] = '0000000000';
 
     -- Under-$100 rule, 204 projects only. A 204 NIFA project's total is the
     -- included expenses on its AE projects (AE and UCPath alike). Under $100,

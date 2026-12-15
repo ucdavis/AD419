@@ -83,21 +83,36 @@ const proratedLeftoverCsv: CsvColumn<UnassociatedExpense>[] = [
   { header: 'Pro-rated projects', key: 'proratedProjectCount' },
 ];
 
-function SfnHeading({ prorated, report }: { prorated: boolean; report: Rule20xSfn }) {
-  const name = `${report.sfn}${report.label ? ` ${report.label}` : ''}`;
-  if (!prorated) {
-    return (
-      <h3 className="text-lg font-semibold">
-        {name}: {formatCurrency(report.expenses)}, {formatFte(report.fte)} FTE across {report.projectCount} projects
-      </h3>
-    );
-  }
+function SfnSummary({ prorated, report }: { prorated: boolean; report: Rule20xSfn }) {
+  const expenses = prorated
+    ? [
+        { label: 'By PI', value: formatCurrency(report.expenses) },
+        { label: 'Pro-rated', value: formatCurrency(report.proratedExpenses) },
+        { label: 'Total', value: formatCurrency(report.totalExpenses) },
+      ]
+    : [{ label: 'Expenses', value: formatCurrency(report.expenses) }];
+  const figures = [
+    ...expenses,
+    prorated
+      ? { label: 'Total FTE', value: formatFte(report.totalFte) }
+      : { label: 'FTE', value: formatFte(report.fte) },
+    { label: 'Projects', value: report.projectCount.toLocaleString() },
+  ];
   return (
-    <h3 className="text-lg font-semibold">
-      {name}: {formatCurrency(report.expenses)} by PI, {formatCurrency(report.proratedExpenses)} pro-rated,{' '}
-      {formatCurrency(report.totalExpenses)} total, {formatFte(report.totalFte)} FTE across {report.projectCount}{' '}
-      projects
-    </h3>
+    <div className="space-y-2">
+      <h3 className="text-lg font-semibold">
+        {report.sfn}
+        {report.label ? ` ${report.label}` : ''}
+      </h3>
+      <dl className="flex flex-wrap gap-x-10 gap-y-3">
+        {figures.map(({ label, value }) => (
+          <div key={label}>
+            <dt className="text-sm text-base-content/70">{label}</dt>
+            <dd className="text-xl font-semibold tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
 }
 
@@ -114,8 +129,8 @@ export function Rule20xTab({ sfn }: { sfn: PiRuleSfn }) {
   return (
     <div className="space-y-6">
       {report ? (
-        <section className="space-y-2">
-          <SfnHeading prorated={prorated} report={report} />
+        <section className="space-y-6">
+          <SfnSummary prorated={prorated} report={report} />
           <ReportSection
             columns={prorated ? proratedPiColumns : piColumns}
             csv={prorated ? proratedPiCsv : piCsv}
