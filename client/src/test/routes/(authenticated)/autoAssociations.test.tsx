@@ -591,7 +591,7 @@ describe('Auto-Associations stage', () => {
         ['By PI', '$660.00'],
         ['Pro-rated', '$81.00'],
         ['Total', '$741.00'],
-        ['FTE', '0.660'],
+        ['Total FTE', '0.660'],
         ['Projects', '3'],
       ]);
       // Both tables have FTE and Pro-rated headers, so scope to each section.

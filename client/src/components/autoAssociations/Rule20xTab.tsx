@@ -93,7 +93,9 @@ function SfnSummary({ prorated, report }: { prorated: boolean; report: Rule20xSf
     : [{ label: 'Expenses', value: formatCurrency(report.expenses) }];
   const figures = [
     ...expenses,
-    { label: 'FTE', value: formatFte(prorated ? report.totalFte : report.fte) },
+    prorated
+      ? { label: 'Total FTE', value: formatFte(report.totalFte) }
+      : { label: 'FTE', value: formatFte(report.fte) },
     { label: 'Projects', value: report.projectCount.toLocaleString() },
   ];
   return (
