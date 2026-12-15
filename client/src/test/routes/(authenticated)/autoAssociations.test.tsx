@@ -387,6 +387,12 @@ function mockApi(options: MockOptions) {
   return { completeBodies };
 }
 
+// The label and value pairs shown under an SFN tab's heading.
+function summaryFigures(heading: HTMLElement) {
+  const terms = within(heading.parentElement!).getAllByRole('term');
+  return terms.map((term) => [term.textContent, term.nextElementSibling?.textContent]);
+}
+
 describe('Auto-Associations stage', () => {
   it('shows the empty state and a disabled Continue when there is no build', async () => {
     mockApi({ hasBuild: false });
@@ -476,9 +482,7 @@ describe('Auto-Associations stage', () => {
 
       // 201 is the first tab; it shows only its own PIs and leftovers.
       expect(await screen.findByText('PI One')).toBeInTheDocument();
-      expect(
-        (await screen.findAllByRole('heading')).some((el) => el.textContent?.includes('$660.00 by PI'))
-      ).toBe(true);
+      expect(screen.getByRole('heading', { name: '201 Hatch' })).toBeInTheDocument();
       expect(screen.getByText('Hatch Leftover')).toBeInTheDocument();
       expect(screen.queryByText('PI Two')).not.toBeInTheDocument();
       expect(screen.queryByText('Multi-State Leftover')).not.toBeInTheDocument();
@@ -582,10 +586,14 @@ describe('Auto-Associations stage', () => {
     const { cleanup } = renderRoute({ initialPath: '/workflow/auto-associations' });
 
     try {
-      const heading = await screen.findByRole('heading', { name: /^201 Hatch:/ });
-      expect(heading).toHaveTextContent(
-        '201 Hatch: $660.00 by PI, $81.00 pro-rated, $741.00 total, 0.660 FTE across 3 projects'
-      );
+      const heading = await screen.findByRole('heading', { name: '201 Hatch' });
+      expect(summaryFigures(heading)).toEqual([
+        ['By PI', '$660.00'],
+        ['Pro-rated', '$81.00'],
+        ['Total', '$741.00'],
+        ['FTE', '0.660'],
+        ['Projects', '3'],
+      ]);
       // Both tables have FTE and Pro-rated headers, so scope to each section.
       const byPi = within(screen.getByRole('heading', { name: 'By PI' }).closest('section')!);
       for (const name of ['By PI', 'Pro-rated', 'Total', 'FTE', 'Pro-rated FTE', 'Total FTE']) {
@@ -603,8 +611,8 @@ describe('Auto-Associations stage', () => {
 
       // 205 is never pro-rated, so its tab keeps the plain layout.
       await user.click(screen.getByRole('tab', { name: '205' }));
-      const heading205 = await screen.findByRole('heading', { name: /^205:/ });
-      expect(heading205).not.toHaveTextContent('pro-rated');
+      const heading205 = await screen.findByRole('heading', { name: '205' });
+      expect(summaryFigures(heading205).map(([label]) => label)).toEqual(['Expenses', 'FTE', 'Projects']);
       expect(screen.getByRole('heading', { name: 'Not associated' })).toBeInTheDocument();
       expect(screen.queryByRole('columnheader', { name: 'Pro-rated' })).not.toBeInTheDocument();
       expect(screen.queryByText('No match')).not.toBeInTheDocument();
