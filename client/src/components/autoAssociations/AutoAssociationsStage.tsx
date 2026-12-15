@@ -11,6 +11,7 @@ import { PreAssociationTotalsTab } from './PreAssociationTotalsTab.tsx';
 import { Rule20xTab } from './Rule20xTab.tsx';
 import { Rule204Tab } from './Rule204Tab.tsx';
 import { Rule220Tab } from './Rule220Tab.tsx';
+import { W106TravelTab } from './W106TravelTab.tsx';
 import { AssociationsAppWriteSummary } from '@/components/associationsApp/AssociationsAppWriteSummary.tsx';
 import { DiscardManualAssociationsDialog } from '@/components/associationsApp/DiscardManualAssociationsDialog.tsx';
 import {
@@ -180,6 +181,8 @@ export function AutoAssociationsStage({ status }: { status: WorkflowStageStatus 
             <Rule20xTab key="205" sfn="205" />
           ) : activeId === 'rule-220' ? (
             <Rule220Tab />
+          ) : activeId === 'w106' ? (
+            <W106TravelTab />
           ) : activeId === 'excluded' ? (
             <ExcludedProjectsTab />
           ) : activeId === 'fte' ? (

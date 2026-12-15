@@ -277,21 +277,21 @@ public sealed class AutoAssociationReportServiceSqlIntegrationTests(SqlServerDat
         await connection.ExecuteAsync(
             """
             INSERT INTO [data].[SegmentClassifications] ([SegmentType], [Code], [Description], [IncludeInReport], [Sfn])
-            VALUES ('FinancialDepartment', 'D2', 'Dept two', 1, NULL);
+            VALUES ('FinancialDepartment', 'D2', 'Dept two', 1, NULL), ('Fund', 'F201B', 'Second Hatch fund', 1, '201');
             INSERT INTO [data].[OrgRFinancialDepartments] ([FinancialDepartment], [OrgR]) VALUES ('D2', 'AAAA');
             INSERT INTO [data].[AETransactions]
                 ([Reference], [Entity], [Fund], [FinancialDepartment], [Account], [Activity], [Purpose], [Project], [PeriodName], [Amount], [ExcludedByDate], [AccountInUcPath])
-            VALUES ('ae-201-d2', '3310', 'F201', 'D2', 'A1', 'AC1', 'P1', 'AE-C', 'Nov-24', 15, 0, 0);
+            VALUES ('ae-201b-d2', '3310', 'F201B', 'D2', 'A1', 'AC1', 'P1', 'AE-C', 'Nov-24', 15, 0, 0);
             EXEC [data].[BuildAutoAssociations] @cycleStart, @cycleEnd;
             """,
             new { cycleStart = CycleStart, cycleEnd = CycleEnd });
 
         var report = await CreateService().GetRule20xAsync(CancellationToken.None);
 
-        // No rule 20x money sits on F201 in D2, so that row has nothing to follow.
+        // No rule 20x money sits on F201B in any department, so that row has nothing to follow.
         report.Unassociated.Where(u => u.ExpenseSfn == "201")
             .Select(u => (u.Fund, u.FinancialDepartment, u.Expenses, u.ProratedProjectCount))
-            .Should().Equal(("F201", "D2", 15m, 0), ("F201", "D1", 90m, 3));
+            .Should().Equal(("F201B", "D2", 15m, 0), ("F201", "D1", 90m, 3));
     }
 
     [Fact]
@@ -354,6 +354,82 @@ public sealed class AutoAssociationReportServiceSqlIntegrationTests(SqlServerDat
             ("E1", null, "A1"),
             ("E8", "241", "A1"),
         });
+    }
+
+    [Fact]
+    public async Task W106_travel_report_lists_the_set_aside_transactions_and_totals_leave_them_out()
+    {
+        await fixture.ClearDataTablesAsync();
+        await SeedAndBuildAsync();
+        var totalsBefore = (await CreateService().GetPreAssociationTotalsAsync(CancellationToken.None)).Sum(t => t.Expenses);
+
+        await using var connection = new SqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[SegmentClassifications] ([SegmentType], [Code], [Description], [IncludeInReport], [Sfn])
+            VALUES ('Fund', '21014', 'Multi-state 14', 1, '202');
+            INSERT INTO [data].[AETransactions]
+                ([Reference], [Entity], [Fund], [FinancialDepartment], [Account], [Activity], [Purpose], [Project], [PeriodName], [JournalAcctDate], [JournalLineDescription], [Amount], [ExcludedByDate], [AccountInUcPath])
+            VALUES
+                ('ae-w106-a', '3310', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000', 'Nov-24', '2024-11-12', 'W106 meeting airfare', 120, 0, 0),
+                ('ae-w106-b', '3310', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000', 'Dec-24', '2024-12-03', 'W106 meeting hotel', 80, 0, 0),
+                ('ae-w106-out', '3310', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000', 'Dec-23', '2023-12-03', 'Before the cycle', 999, 0, 0);
+            EXEC [data].[BuildAutoAssociations] @cycleStart, @cycleEnd;
+            """,
+            new { cycleStart = CycleStart, cycleEnd = CycleEnd });
+
+        var report = await CreateService().GetW106TravelAsync(CancellationToken.None);
+
+        report.Total.Should().Be(200m);
+        report.Transactions.Select(t => (t.Source, t.Date, t.Description, t.Amount)).Should().Equal(
+            ("AE", new DateOnly(2024, 11, 12), "W106 meeting airfare", 120m),
+            ("AE", new DateOnly(2024, 12, 3), "W106 meeting hotel", 80m));
+        (await CreateService().GetPreAssociationTotalsAsync(CancellationToken.None)).Sum(t => t.Expenses).Should().Be(totalsBefore);
+        (await CreateService().GetRule20xAsync(CancellationToken.None)).Unassociated.Should().NotContain(u => u.Fund == "21014");
+    }
+
+    [Fact]
+    public async Task W106_travel_transactions_come_from_the_build_so_they_reconcile_with_the_total()
+    {
+        await fixture.ClearDataTablesAsync();
+        await SeedAndBuildAsync();
+
+        await using var connection = new SqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[SegmentClassifications] ([SegmentType], [Code], [Description], [IncludeInReport], [Sfn])
+            VALUES ('Fund', '21014', 'Multi-state 14', 1, '202');
+            INSERT INTO [data].[AETransactions]
+                ([Reference], [Entity], [Fund], [FinancialDepartment], [Account], [Activity], [Purpose], [Project], [PeriodName], [JournalAcctDate], [JournalLineDescription], [Amount], [ExcludedByDate], [AccountInUcPath])
+            VALUES ('ae-w106-a', '3310', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000', 'Nov-24', '2024-11-12', 'W106 meeting airfare', 120, 0, 0);
+            -- November pay posted in fiscal 2025 period 6: accounting period Dec-24.
+            INSERT INTO [data].[UcPathTransactions]
+                ([LaborTransactionId], [Entity], [Fund], [FinancialDepartment], [ParentDepartment], [Account],
+                 [Purpose], [Program], [Project], [Activity], [ErnCode], [EmployeeId], [EmployeeName], [PositionNumber], [JobCode],
+                 [Hours], [Amount], [CalculatedFte], [PayPeriodEndDate], [FringeBenefitSalaryCd],
+                 [FiscalYear], [Period], [EmpRcd], [EffSeq], [ExcludedByDate], [AccountNotInAE])
+            VALUES
+                ('ucp-w106-nov', '3310', '21014', 'D1', 'D1', 'A1', 'P1', NULL, '0000000', 'AC1', 'REG', 'E7', 'Traveler', 'POS7', '3300', 0, 50, 0, '2024-11-30', 'S', 2025, '6', 0, 0, 0, 0);
+            EXEC [data].[BuildAutoAssociations] @cycleStart, @cycleEnd;
+            INSERT INTO [data].[AETransactions]
+                ([Reference], [Entity], [Fund], [FinancialDepartment], [Account], [Activity], [Purpose], [Project], [PeriodName], [JournalAcctDate], [JournalLineDescription], [Amount], [ExcludedByDate], [AccountInUcPath])
+            VALUES ('ae-w106-late', '3110', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000', 'Dec-24', '2024-12-03', 'Imported after the build', 80, 0, 0);
+            """,
+            new { cycleStart = CycleStart, cycleEnd = CycleEnd });
+
+        var report = await CreateService().GetW106TravelAsync(CancellationToken.None);
+        report.Total.Should().Be(170m);
+        report.Transactions.Select(t => (t.Source, t.Date, t.AccountingPeriod, t.Amount)).Should().Equal(
+            ("AE", new DateOnly(2024, 11, 12), "Nov-24", 120m),
+            ("UCPath", new DateOnly(2024, 11, 30), "Dec-24", 50m));
+
+        // A build made before the W106 rule flagged nothing: nothing to list.
+        await connection.ExecuteAsync("UPDATE [data].[ExpenseSummary] SET [RuleExclusion] = NULL WHERE [RuleExclusion] = N'W106Travel';");
+        report = await CreateService().GetW106TravelAsync(CancellationToken.None);
+        report.Total.Should().Be(0m);
+        report.Transactions.Should().BeEmpty();
     }
 
     internal AutoAssociationReportService CreateService()

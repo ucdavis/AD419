@@ -12,4 +12,5 @@ public interface IAutoAssociationReportService
     Task<IReadOnlyList<FteOverOneDto>> GetFteOverOneAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<PiFteAdjustmentDto>> GetPiFteAdjustmentsAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<PreAssociationTotalDto>> GetPreAssociationTotalsAsync(CancellationToken cancellationToken);
+    Task<W106TravelReportDto> GetW106TravelAsync(CancellationToken cancellationToken);
 }

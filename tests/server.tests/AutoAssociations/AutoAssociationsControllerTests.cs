@@ -168,6 +168,12 @@ public class AutoAssociationsControllerTests
             return Task.FromResult(new Rule204ReportDto([], [], []));
         }
 
+        public Task<W106TravelReportDto> GetW106TravelAsync(CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(new W106TravelReportDto(0, []));
+        }
+
         public Task<Rule20xReportDto> GetRule20xAsync(CancellationToken cancellationToken)
         {
             Calls++;

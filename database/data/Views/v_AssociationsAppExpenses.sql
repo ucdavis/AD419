@@ -1,7 +1,8 @@
 CREATE VIEW [data].[v_AssociationsAppExpenses]
 AS
 -- Rows for the Associations app's AllAE_Expenses table on CAES-DONBOT, one
--- per ExpenseSummary row. Column names match the donbot table.
+-- per ExpenseSummary row. Column names match the donbot table. W106 travel
+-- rows are reported outside the report and are left out.
 --
 -- Every lookup is a left join or a correlated subquery so an expense with no
 -- match is still written, with a blank description. Last year's inner joins
@@ -79,4 +80,5 @@ LEFT JOIN (
         ON x.[AccessionNumber] = p.[AccessionNumber]
     WHERE p.[AEProjectNumber] IS NOT NULL
 ) excluded
-    ON excluded.[AEProjectNumber] = e.[Project];
+    ON excluded.[AEProjectNumber] = e.[Project]
+WHERE e.[RuleExclusion] IS NULL OR e.[RuleExclusion] <> N'W106Travel';

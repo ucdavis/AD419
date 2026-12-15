@@ -9,7 +9,11 @@ AS
 --   ExcludedByDate = 0 (NULL fails closed);
 --   AE: AccountInUcPath = 0; UCPath: AccountNotInAE = 0 (NULL fails closed);
 --   the financial department, fund, account and activity are classified
---   included (unclassified fails closed);
+--   included (unclassified fails closed), except FinancialDeptExempt: any
+--   row whose AE project is on a 204 project in the cycle project list,
+--   whatever its fund or SFN, passes the financial department check, unless
+--   the department code starts with 100 (still checked). 204 projects are
+--   reported wherever their expenses land in the financial system;
 --   the purpose is classified included, or PurposeExempt: the fund is 13U02
 --   (State Appropriations) or the AE project is on a 204 project in the cycle
 --   project list. Both are reported regardless of purpose;
@@ -21,8 +25,17 @@ AS
 --   reported; last year's step 9 deleted these rows. A 204 row with no AE
 --   project is left alone, as last year's delete did.
 --
+-- A 204 project is a cycle project whose effective SFN is 204: Projects.Sfn,
+-- which carries Project Identification's SFN override. Rule 204 picks projects
+-- the same way. The imported Is204 flag is not used; it can disagree.
+--
 -- ErnIncludeInReport is exposed but is not part of Included: an excluded ERN
 -- code removes a UCPath row's FTE from totals, never its dollars.
+--
+-- FinancialDeptIncludeInReport is the effective value: 1 on a
+-- FinancialDeptExempt row whatever the department's own classification, so
+-- Expense Review's exclusion reasons and v_ClassificationCandidates stay in
+-- step without knowing about the exemption.
 WITH Transactions AS
 (
     SELECT
@@ -75,7 +88,14 @@ Classified AS
 (
     SELECT
         t.*,
-        fd.[IncludeInReport] AS [FinancialDeptIncludeInReport],
+        CASE
+            WHEN p204.[AEProjectNumber] IS NOT NULL AND t.[FinancialDepartment] NOT LIKE '100%' THEN CAST(1 AS BIT)
+            ELSE fd.[IncludeInReport]
+        END AS [FinancialDeptIncludeInReport],
+        CAST(CASE
+            WHEN p204.[AEProjectNumber] IS NOT NULL AND t.[FinancialDepartment] NOT LIKE '100%' THEN 1
+            ELSE 0
+        END AS BIT) AS [FinancialDeptExempt],
         fu.[IncludeInReport] AS [FundIncludeInReport],
         ac.[IncludeInReport] AS [AccountIncludeInReport],
         av.[IncludeInReport] AS [ActivityIncludeInReport],
@@ -101,7 +121,7 @@ Classified AS
     (
         SELECT TOP (1) p.[AEProjectNumber]
         FROM [data].[Projects] p
-        WHERE p.[Is204] = 1 AND p.[AEProjectNumber] = t.[Project]
+        WHERE p.[Sfn] = '204' AND p.[AEProjectNumber] = t.[Project]
     ) p204
     LEFT JOIN [data].[SegmentClassifications] fd
         ON fd.[SegmentType] = 'FinancialDepartment' AND fd.[Code] = t.[FinancialDepartment]
@@ -142,6 +162,7 @@ SELECT
     c.[FteSfn],
     c.[Account531010OnHatchFund],
     c.[PurposeExempt],
+    c.[FinancialDeptExempt],
     c.[Sfn204NotOnProjectList],
     CAST(CASE
         WHEN c.[ExcludedByDate] = 0

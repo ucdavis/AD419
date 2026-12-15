@@ -20,7 +20,7 @@ CREATE TABLE [data].[ExpenseSummary]
     [FteSfn]              NVARCHAR(10)   NULL,
     [Expenses]            DECIMAL(19, 4) NOT NULL,
     [Fte]                 DECIMAL(9, 6)  NOT NULL,
-    [RuleExclusion]       NVARCHAR(30)   NULL,      -- Misclassified204: skipped by every rule, reported read-only
+    [RuleExclusion]       NVARCHAR(30)   NULL,      -- Misclassified204: skipped by every rule, reported read-only; W106Travel: skipped by every rule and left out of the final report
     -- Last so publishing over an existing table adds the column in place.
     -- NULL on rows from a build made before account joined the grain.
     [Account]             NVARCHAR(50)   NULL,
