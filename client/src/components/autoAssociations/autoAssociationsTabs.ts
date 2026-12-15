@@ -51,7 +51,7 @@ export const AUTO_ASSOCIATIONS_TABS: AutoAssociationsTab[] = [
   {
     id: 'w106',
     label: 'W106 Travel',
-    note: 'Multi-State travel on funds 21013 to 21016 with no AE project (0000000000). It is reported to NIFA by email, outside the report: no rule associates it, the final report leaves it out, and Pre-association totals do not count it.',
+    note: 'Multi-State travel on funds 21013 to 21016 with no AE project (0000000000), from AE only. Payroll on those funds stays in the report. The travel is reported to NIFA by email, outside the report: no rule associates it, the final report leaves it out, and Pre-association totals do not count it.',
   },
   {
     id: 'excluded',

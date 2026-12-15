@@ -625,7 +625,8 @@ public sealed class BuildAutoAssociationsSqlIntegrationTests(SqlServerDataDbFixt
                  [Hours], [Amount], [CalculatedFte], [PayPeriodEndDate], [FringeBenefitSalaryCd],
                  [FiscalYear], [Period], [EmpRcd], [EffSeq], [ExcludedByDate], [AccountNotInAE])
             VALUES
-                ('ucp-q1-21013-d1', '3310', '21013', 'D1', 'D1', 'A1', 'P1', NULL, 'AE-C', 'AC1', 'REG', 'Q1', 'PI Q1', 'POSQ1', '1234', 10, 100, 0.100000, '2024-11-15', 'S', 2025, '5', 0, 0, 0, 0);
+                ('ucp-q1-21013-d1', '3310', '21013', 'D1', 'D1', 'A1', 'P1', NULL, 'AE-C', 'AC1', 'REG', 'Q1', 'PI Q1', 'POSQ1', '1234', 10, 100, 0.100000, '2024-11-15', 'S', 2025, '5', 0, 0, 0, 0),
+                ('ucp-w106-pay', '3310', '21013', 'D1', 'D1', 'A1', 'P1', NULL, '0000000000', 'AC1', 'REG', 'Q1', 'PI Q1', 'POSQ1', '1234', 10, 70, 0.070000, '2024-11-15', 'S', 2025, '5', 0, 0, 0, 0);
             """);
 
         await connection.ExecuteAsync(
@@ -641,6 +642,12 @@ public sealed class BuildAutoAssociationsSqlIntegrationTests(SqlServerDataDbFixt
             "SELECT COUNT(*) FROM [data].[StagedAssociations] WHERE [ExpenseId] = @expenseId", new { expenseId })).Should().Be(0);
         (await connection.ExecuteScalarAsync<int>(
             "SELECT COUNT(*) FROM [data].[v_AssociationsAppExpenses] WHERE [ExpenseID] = @expenseId", new { expenseId })).Should().Be(0);
+
+        // Payroll on the same fund with no AE project is not travel: it stays
+        // in the final report with its FTE.
+        var pay = await connection.QuerySingleAsync<(decimal Expenses, decimal Fte)>(
+            "SELECT [Expenses], [FTE] FROM [data].[v_AssociationsAppExpenses] WHERE [DataSource] = N'UCPath' AND [Fund] = '21013' AND [Project] = '0000000000'");
+        pay.Should().Be((70m, 0.07m));
 
         // The same fund on a real AE project is pro-rated as usual.
         (await connection.ExecuteScalarAsync<decimal>(

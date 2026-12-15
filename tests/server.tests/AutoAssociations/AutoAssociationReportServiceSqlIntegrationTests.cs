@@ -404,7 +404,7 @@ public sealed class AutoAssociationReportServiceSqlIntegrationTests(SqlServerDat
             INSERT INTO [data].[AETransactions]
                 ([Reference], [Entity], [Fund], [FinancialDepartment], [Account], [Activity], [Purpose], [Project], [PeriodName], [JournalAcctDate], [JournalLineDescription], [Amount], [ExcludedByDate], [AccountInUcPath])
             VALUES ('ae-w106-a', '3310', '21014', 'D1', 'A1', 'AC1', 'P1', '0000000000', 'Nov-24', '2024-11-12', 'W106 meeting airfare', 120, 0, 0);
-            -- November pay posted in fiscal 2025 period 6: accounting period Dec-24.
+            -- Payroll on the same fund and project is not travel, so it is not listed.
             INSERT INTO [data].[UcPathTransactions]
                 ([LaborTransactionId], [Entity], [Fund], [FinancialDepartment], [ParentDepartment], [Account],
                  [Purpose], [Program], [Project], [Activity], [ErnCode], [EmployeeId], [EmployeeName], [PositionNumber], [JobCode],
@@ -420,10 +420,9 @@ public sealed class AutoAssociationReportServiceSqlIntegrationTests(SqlServerDat
             new { cycleStart = CycleStart, cycleEnd = CycleEnd });
 
         var report = await CreateService().GetW106TravelAsync(CancellationToken.None);
-        report.Total.Should().Be(170m);
+        report.Total.Should().Be(120m);
         report.Transactions.Select(t => (t.Source, t.Date, t.AccountingPeriod, t.Amount)).Should().Equal(
-            ("AE", new DateOnly(2024, 11, 12), "Nov-24", 120m),
-            ("UCPath", new DateOnly(2024, 11, 30), "Dec-24", 50m));
+            ("AE", new DateOnly(2024, 11, 12), "Nov-24", 120m));
 
         // A build made before the W106 rule flagged nothing: nothing to list.
         await connection.ExecuteAsync("UPDATE [data].[ExpenseSummary] SET [RuleExclusion] = NULL WHERE [RuleExclusion] = N'W106Travel';");
