@@ -617,7 +617,7 @@ public sealed class BuildAutoAssociationsSqlIntegrationTests(SqlServerDataDbFixt
             INSERT INTO [data].[AETransactions]
                 ([Reference], [Entity], [Fund], [FinancialDepartment], [Account], [Activity], [Purpose], [Project], [PeriodName], [Amount], [ExcludedByDate], [AccountInUcPath])
             VALUES
-                ('ae-w106',       '3310', '21013', 'D1', 'A1', 'AC1', 'P1', '0000000', 'Nov-24', 250, 0, 0),
+                ('ae-w106',       '3310', '21013', 'D1', 'A1', 'AC1', 'P1', '0000000000', 'Nov-24', 250, 0, 0),
                 ('ae-w106-proj',  '3310', '21013', 'D1', 'A1', 'AC1', 'P1', 'AE-C',    'Nov-24', 30,  0, 0);
             INSERT INTO [data].[UcPathTransactions]
                 ([LaborTransactionId], [Entity], [Fund], [FinancialDepartment], [ParentDepartment], [Account],
