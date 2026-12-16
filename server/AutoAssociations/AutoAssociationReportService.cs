@@ -2,7 +2,6 @@ using Dapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Server.Core.Data;
-using Server.ExpenseReview;
 using Server.Models.AutoAssociations;
 
 namespace Server.AutoAssociations;
@@ -397,13 +396,16 @@ public sealed class AutoAssociationReportService(
         return rows.ToList();
     }
 
-    // W106 travel: the summary rows the build set aside (Multi-State funds
-    // 21013 to 21016 with no AE project) and the included cycle transactions
-    // behind them, for the email that reports them outside the report. The
-    // transactions are the members of those flagged rows, matched on the
-    // summary's grouping keys, so the list always reconciles with the total
-    // the build set aside: a build made before the W106 rule lists nothing,
-    // and rows imported after the build are not listed until it is rebuilt.
+    // W106 travel: the summary rows the build set aside (AE rows on Multi-State
+    // funds 21013 to 21016 with no AE project) and the included cycle
+    // transactions behind them, for the email that reports them outside the
+    // report. The transactions are matched on the flagged rows' keys, so a
+    // build made before the W106 rule lists nothing.
+    //
+    // This reads AETransactions directly, by project, because the inclusion and
+    // OrgR views are slow over every transaction. The flagged row already
+    // settles fund, department, account, activity, SFN and OrgR; only the date,
+    // UCPath account and purpose checks of v_TransactionInclusion are left.
     public async Task<W106TravelReportDto> GetW106TravelAsync(CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken);
@@ -415,7 +417,7 @@ public sealed class AutoAssociationReportService(
             """, cancellationToken));
 
         var transactions = (await connection.QueryAsync<W106TravelTransactionRow>(Command(
-            $$"""
+            """
             DECLARE @cycleStart DATE, @cycleEnd DATE;
             SELECT TOP (1) @cycleStart = [CycleStart], @cycleEnd = [CycleEnd]
             FROM [data].[AutoAssociationBuilds]
@@ -431,44 +433,22 @@ public sealed class AutoAssociationReportService(
                 a.[JournalLineDescription] AS [Description],
                 COALESCE(a.[Amount], 0) AS [Amount]
             FROM [data].[AETransactions] a
-            JOIN [data].[v_TransactionInclusion] i ON i.[Source] = N'AE' AND i.[AeTransactionId] = a.[Id]
-            LEFT JOIN [data].[v_TransactionOrgR] o ON o.[Source] = N'AE' AND o.[AeTransactionId] = a.[Id]
-            WHERE i.[Included] = 1
+            JOIN [data].[SegmentClassifications] purpose
+                ON purpose.[SegmentType] = 'Purpose' AND purpose.[Code] = a.[Purpose] AND purpose.[IncludeInReport] = 1
+            WHERE a.[Project] = '0000000000'
+              AND a.[Fund] IN ('21013', '21014', '21015', '21016')
+              AND a.[ExcludedByDate] = 0
+              AND a.[AccountInUcPath] = 0
               AND TRY_CONVERT(DATE, CONCAT('01-', a.[PeriodName]), 6) BETWEEN @cycleStart AND @cycleEnd
               AND EXISTS
               (
                   SELECT 1 FROM [data].[ExpenseSummary] e
-                  WHERE e.[RuleExclusion] = N'W106Travel' AND e.[Source] = N'AE'
-                    AND {{W106MembershipSql("a", employee: false)}}
-              )
-
-            UNION ALL
-
-            SELECT
-                N'UCPath',
-                u.[LaborTransactionId],
-                u.[PayPeriodEndDate],
-                FORMAT(ucPeriod.[PeriodStart], 'MMM-yy', 'en-US'),
-                u.[Fund], u.[FinancialDepartment], u.[Account], CAST(NULL AS NVARCHAR(400)), u.[Activity],
-                u.[EmployeeName],
-                u.[ErnDescription],
-                u.[Amount]
-            FROM [data].[UcPathTransactions] u
-            -- Accounting period from the posting fiscal year and period, as Expense
-            -- Review shows it; PayPeriodEndDate stays the transaction date.
-            OUTER APPLY
-            (
-                SELECT {{ExpenseReviewPeriodSql.UcPathPeriodStart("u.[FiscalYear]", "TRY_CONVERT(INT, NULLIF(u.[Period], ''))")}} AS [PeriodStart]
-            ) ucPeriod
-            JOIN [data].[v_TransactionInclusion] i ON i.[Source] = N'UCPath' AND i.[LaborTransactionId] = u.[LaborTransactionId]
-            LEFT JOIN [data].[v_TransactionOrgR] o ON o.[Source] = N'UCPath' AND o.[LaborTransactionId] = u.[LaborTransactionId]
-            WHERE i.[Included] = 1
-              AND CAST(u.[PayPeriodEndDate] AS DATE) BETWEEN @cycleStart AND @cycleEnd
-              AND EXISTS
-              (
-                  SELECT 1 FROM [data].[ExpenseSummary] e
-                  WHERE e.[RuleExclusion] = N'W106Travel' AND e.[Source] = N'UCPath'
-                    AND {{W106MembershipSql("u", employee: true)}}
+                  WHERE e.[RuleExclusion] = N'W106Travel'
+                    AND e.[Fund] = a.[Fund]
+                    AND e.[FinancialDepartment] = a.[FinancialDepartment]
+                    AND e.[Account] = a.[Account]
+                    AND e.[Activity] = a.[Activity]
+                    AND (e.[Entity] = a.[Entity] OR (e.[Entity] IS NULL AND a.[Entity] IS NULL))
               )
             ORDER BY [Fund], [Date], [TransactionId];
             """, cancellationToken)))
@@ -488,30 +468,6 @@ public sealed class AutoAssociationReportService(
             .ToList();
 
         return new W106TravelReportDto(total, transactions);
-    }
-
-    // A transaction belongs to a summary row when it shares every grouping key
-    // BuildAutoAssociations groups by. Account is NULL on summary rows from a
-    // build made before account joined the grain.
-    private static string W106MembershipSql(string alias, bool employee)
-    {
-        var fields = new List<(string Summary, string Transaction)>
-        {
-            ("OrgR", "o.[OrgR]"), ("Entity", $"{alias}.[Entity]"), ("Project", $"{alias}.[Project]"),
-            ("Activity", $"{alias}.[Activity]"), ("Fund", $"{alias}.[Fund]"),
-            ("FinancialDepartment", $"{alias}.[FinancialDepartment]"),
-            ("ExpenseSfn", "i.[ExpenseSfn]"), ("FteSfn", "i.[FteSfn]"),
-        };
-        if (employee)
-        {
-            fields.Add(("EmployeeId", $"{alias}.[EmployeeId]"));
-            fields.Add(("EmployeeName", $"{alias}.[EmployeeName]"));
-            fields.Add(("JobCode", $"{alias}.[JobCode]"));
-        }
-
-        var conditions = fields.Select(field =>
-            $"(e.[{field.Summary}] = {field.Transaction} OR (e.[{field.Summary}] IS NULL AND {field.Transaction} IS NULL))");
-        return string.Join("\n AND ", conditions.Append($"(e.[Account] = {alias}.[Account] OR e.[Account] IS NULL)"));
     }
 
     private sealed record W106TravelTransactionRow(string Source, string TransactionId, DateTime? Date, string? AccountingPeriod, string? Fund, string? FinancialDepartment, string? Account, string? AccountDescription, string? Activity, string? EmployeeName, string? Description, decimal Amount);
