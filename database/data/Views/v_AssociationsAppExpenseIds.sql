@@ -1,16 +1,16 @@
 CREATE VIEW [data].[v_AssociationsAppExpenseIds]
 AS
--- Maps each ExpenseSummary row to the expense it belongs to in the
--- Associations app. ExpenseSummary keeps one row per account, but the app has
--- no account and does its work once per expense row, so rows that differ only
--- by account are sent as one. AppExpenseId is the lowest ExpenseId of the
+-- Maps each ExpenseSummary row to the expense it belongs to on CAES-DONBOT.
+-- ExpenseSummary keeps one row per account, but the Associations app has no
+-- account and does its work once per expense row, so rows that differ only by
+-- account are sent as one. AppExpenseId is the lowest ExpenseId of the
 -- group; AppExpenses and AppFte are the group's totals.
 --
 -- The PARTITION BY is the ExpenseSummary grain in BuildAutoAssociations
 -- without account, plus two things that must not mix in one app row:
 -- RuleExclusion, and whether the row has an association. The rules do not look
 -- at account, so a group is normally all associated or all not. If one is
--- split, merging it would lock the unassociated part in the app.
+-- split, merging it would lock the unassociated part against editing.
 --
 -- Groups with no dollars and no FTE are left out, as last year's summary did.
 -- W106 travel rows are reported outside the report and are left out too.
