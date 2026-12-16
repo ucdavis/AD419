@@ -12,7 +12,9 @@ AS
 -- at account, so a group is normally all associated or all not. If one is
 -- split, merging it would lock the unassociated part against editing.
 --
--- Groups with no dollars and no FTE are left out, as last year's summary did.
+-- Unassociated groups with no dollars and no FTE are left out, as last year's
+-- summary did. An associated group always stays: its accounts could be on
+-- different projects, whose shares must not disappear because they net to zero.
 -- W106 travel rows are reported outside the report and are left out too.
 SELECT g.[ExpenseId], g.[AppExpenseId], g.[AppExpenses], g.[AppFte], g.[IsAssociated]
 FROM
@@ -40,4 +42,4 @@ FROM
     ) a
     WHERE e.[RuleExclusion] IS NULL OR e.[RuleExclusion] <> N'W106Travel'
 ) g
-WHERE g.[AppExpenses] <> 0 OR g.[AppFte] <> 0;
+WHERE g.[IsAssociated] = 1 OR g.[AppExpenses] <> 0 OR g.[AppFte] <> 0;

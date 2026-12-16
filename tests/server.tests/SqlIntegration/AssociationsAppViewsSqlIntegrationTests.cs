@@ -260,23 +260,40 @@ public sealed class AssociationsAppViewsSqlIntegrationTests(SqlServerDataDbFixtu
     }
 
     [Fact]
-    public async Task Views_drop_a_rollup_with_no_dollars_and_no_fte()
+    public async Task Expenses_view_drops_an_unassociated_rollup_with_no_dollars_and_no_fte()
     {
         await using var connection = await OpenClearedAsync();
         await SeedOrgRAsync(connection);
-        var charge = await InsertExpenseAsync(connection, project: "AE-A", account: "500000", expenses: 50m, fte: 0m);
-        var credit = await InsertExpenseAsync(connection, project: "AE-A", account: "520000", expenses: -50m, fte: 0m);
-        await InsertAssociationAsync(connection, charge, "1000001", expenses: 50m, fte: 0m);
-        await InsertAssociationAsync(connection, credit, "1000001", expenses: -50m, fte: 0m);
+        await InsertExpenseAsync(connection, project: "AE-A", account: "500000", expenses: 50m, fte: 0m);
+        await InsertExpenseAsync(connection, project: "AE-A", account: "520000", expenses: -50m, fte: 0m);
         // Dollars net to zero but the FTE is real, so this one stays.
         var pay = await InsertExpenseAsync(connection, project: "AE-B", account: "500000", expenses: 50m, fte: 0.5m);
         await InsertExpenseAsync(connection, project: "AE-B", account: "520000", expenses: -50m, fte: 0m);
 
         var expenses = await ReadExpensesAsync(connection);
-        var associations = await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM [data].[v_AssociationsAppAssociations]");
 
         expenses.Should().BeEquivalentTo(new[] { (pay, 0m, 0.5m, 0, 1) });
-        associations.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Views_keep_an_associated_rollup_that_nets_to_zero()
+    {
+        // The charge and the credit sit on different projects. Dropping the
+        // expense would put each project's balance off by 50 while the grand
+        // total still matched.
+        await using var connection = await OpenClearedAsync();
+        await SeedOrgRAsync(connection);
+        var charge = await InsertExpenseAsync(connection, project: "AE-A", account: "500000", expenses: 50m, fte: 0m);
+        var credit = await InsertExpenseAsync(connection, project: "AE-A", account: "520000", expenses: -50m, fte: 0m);
+        await InsertAssociationAsync(connection, charge, "1000001", expenses: 50m, fte: 0m);
+        await InsertAssociationAsync(connection, credit, "1000002", expenses: -50m, fte: 0m);
+
+        var expenses = await ReadExpensesAsync(connection);
+        var associations = (await connection.QueryAsync<(int ExpenseID, string Accession, decimal Expenses)>(
+            "SELECT [ExpenseID], [Accession], [Expenses] FROM [data].[v_AssociationsAppAssociations]")).ToList();
+
+        expenses.Should().BeEquivalentTo(new[] { (charge, 0m, 0m, 1, 0) });
+        associations.Should().BeEquivalentTo(new[] { (charge, "1000001", 50m), (charge, "1000002", -50m) });
     }
 
     [Fact]
