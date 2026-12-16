@@ -192,7 +192,7 @@ public sealed class AssociationsAppViewsSqlIntegrationTests(SqlServerDataDbFixtu
     }
 
     [Fact]
-    public async Task Expenses_view_row_count_equals_expense_summary()
+    public async Task Expenses_view_does_not_repeat_an_expense_whose_project_has_several_PIs()
     {
         await using var connection = await OpenClearedAsync();
         await SeedOrgRAsync(connection);
@@ -200,13 +200,83 @@ public sealed class AssociationsAppViewsSqlIntegrationTests(SqlServerDataDbFixtu
         await InsertProjectAsync(connection, "1000001", "CA-D-ABC-1001-CG", aeProject: "AE-A", piNames: "A");
         await InsertProjectAsync(connection, "1000002", "CA-D-ABC-1002-CG", aeProject: "AE-A", piNames: "B");
         var expense = await InsertExpenseAsync(connection, project: "AE-A");
-        await InsertExpenseAsync(connection, project: "AE-A");
         await InsertAssociationAsync(connection, expense, "1000001");
         await InsertAssociationAsync(connection, expense, "1000002");
 
         var count = await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM [data].[v_AssociationsAppExpenses]");
 
-        count.Should().Be(2);
+        count.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Views_roll_up_rows_that_differ_only_by_account()
+    {
+        // The Associations app has no account. It deletes and inserts once per
+        // expense row, so a row per account makes every association slower.
+        await using var connection = await OpenClearedAsync();
+        await SeedOrgRAsync(connection);
+        var first = await InsertExpenseAsync(connection, project: "AE-A", account: "500000");
+        var second = await InsertExpenseAsync(connection, project: "AE-A", account: "520000", expenses: 49.5m, fte: 0.05m);
+        var otherProject = await InsertExpenseAsync(connection, project: "AE-B", account: "500000");
+        await InsertAssociationAsync(connection, first, "1000001");
+        await InsertAssociationAsync(connection, first, "1000002");
+        await InsertAssociationAsync(connection, second, "1000001");
+
+        var expenses = await ReadExpensesAsync(connection);
+        var associations = (await connection.QueryAsync<(int ExpenseID, string OrgR, string Accession, decimal Expenses, decimal FTE)>(
+            "SELECT [ExpenseID], [OrgR], [Accession], [Expenses], [FTE] FROM [data].[v_AssociationsAppAssociations]")).ToList();
+
+        expenses.Should().BeEquivalentTo(new[]
+        {
+            (first, 150m, 0.3m, 1, 0),
+            (otherProject, 100.5m, 0.25m, 0, 1),
+        });
+        associations.Should().BeEquivalentTo(new[]
+        {
+            (first, "AAAA", "1000001", 100m, 0.2m),
+            (first, "AAAA", "1000002", 50m, 0.1m),
+        });
+    }
+
+    [Fact]
+    public async Task Expenses_view_keeps_associated_and_unassociated_accounts_apart()
+    {
+        // Merging them would lock the unassociated money in the app.
+        await using var connection = await OpenClearedAsync();
+        await SeedOrgRAsync(connection);
+        var associated = await InsertExpenseAsync(connection, project: "AE-A", account: "500000");
+        var open = await InsertExpenseAsync(connection, project: "AE-A", account: "520000");
+        var alsoOpen = await InsertExpenseAsync(connection, project: "AE-A", account: "530000");
+        await InsertAssociationAsync(connection, associated, "1000001");
+
+        var expenses = await ReadExpensesAsync(connection);
+
+        alsoOpen.Should().BeGreaterThan(open);
+        expenses.Should().BeEquivalentTo(new[]
+        {
+            (associated, 100.5m, 0.25m, 1, 0),
+            (open, 201m, 0.5m, 0, 1),
+        });
+    }
+
+    [Fact]
+    public async Task Views_drop_a_rollup_with_no_dollars_and_no_fte()
+    {
+        await using var connection = await OpenClearedAsync();
+        await SeedOrgRAsync(connection);
+        var charge = await InsertExpenseAsync(connection, project: "AE-A", account: "500000", expenses: 50m, fte: 0m);
+        var credit = await InsertExpenseAsync(connection, project: "AE-A", account: "520000", expenses: -50m, fte: 0m);
+        await InsertAssociationAsync(connection, charge, "1000001", expenses: 50m, fte: 0m);
+        await InsertAssociationAsync(connection, credit, "1000001", expenses: -50m, fte: 0m);
+        // Dollars net to zero but the FTE is real, so this one stays.
+        var pay = await InsertExpenseAsync(connection, project: "AE-B", account: "500000", expenses: 50m, fte: 0.5m);
+        await InsertExpenseAsync(connection, project: "AE-B", account: "520000", expenses: -50m, fte: 0m);
+
+        var expenses = await ReadExpensesAsync(connection);
+        var associations = await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM [data].[v_AssociationsAppAssociations]");
+
+        expenses.Should().BeEquivalentTo(new[] { (pay, 0m, 0.5m, 0, 1) });
+        associations.Should().Be(0);
     }
 
     [Fact]
@@ -296,25 +366,41 @@ public sealed class AssociationsAppViewsSqlIntegrationTests(SqlServerDataDbFixtu
         string? project,
         string? activity = "000000",
         string? financialDepartment = "ABC001",
-        string? jobCode = "1234") =>
+        string? jobCode = "1234",
+        string? account = null,
+        decimal expenses = 100.5m,
+        decimal fte = 0.25m) =>
         connection.ExecuteScalarAsync<int>(
             """
             INSERT INTO [data].[ExpenseSummary]
                 ([Source], [OrgR], [Entity], [Project], [Activity], [Fund], [FinancialDepartment],
-                 [EmployeeId], [EmployeeName], [JobCode], [ExpenseSfn], [FteSfn], [Expenses], [Fte])
+                 [EmployeeId], [EmployeeName], [JobCode], [ExpenseSfn], [FteSfn], [Expenses], [Fte], [Account])
             OUTPUT INSERTED.[ExpenseId]
             VALUES
                 ('UCPath', 'AAAA', '3110', @project, @activity, '13U02', @financialDepartment,
-                 '10000009', 'Worker, Wendy', @jobCode, '220', '241', 100.5, 0.25)
+                 '10000009', 'Worker, Wendy', @jobCode, '220', '241', @expenses, @fte, @account)
             """,
-            new { project, activity, financialDepartment, jobCode });
+            new { project, activity, financialDepartment, jobCode, account, expenses, fte });
 
-    private static Task InsertAssociationAsync(SqlConnection connection, int expenseId, string accession) =>
+    private static async Task<List<(int ExpenseID, decimal Expenses, decimal FTE, int IsAssociated, int IsAssociable)>> ReadExpensesAsync(
+        SqlConnection connection) =>
+        (await connection.QueryAsync<(int, decimal, decimal, int, int)>(
+            """
+            SELECT [ExpenseID], [Expenses], [FTE], CAST([isAssociated] AS INT), CAST([isAssociable] AS INT)
+            FROM [data].[v_AssociationsAppExpenses]
+            """)).ToList();
+
+    private static Task InsertAssociationAsync(
+        SqlConnection connection,
+        int expenseId,
+        string accession,
+        decimal expenses = 50m,
+        decimal fte = 0.1m) =>
         connection.ExecuteAsync(
             """
             INSERT INTO [data].[StagedAssociations]
                 ([ExpenseId], [Rule], [OrgR], [AeProject], [AccessionNumber], [ExpenseSfn], [Expenses], [Fte], [FteSfn])
-            VALUES (@expenseId, '220', 'AAAA', NULL, @accession, '220', 50, 0.1, '241')
+            VALUES (@expenseId, '220', 'AAAA', NULL, @accession, '220', @expenses, @fte, '241')
             """,
-            new { expenseId, accession });
+            new { expenseId, accession, expenses, fte });
 }

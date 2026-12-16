@@ -5,6 +5,12 @@ the Associations app (AD419 Next) database on CAES-DONBOT when the
 Auto-Associations stage is confirmed, and again when "Reset to
 auto-associations" is used on the Manual Associations stage.
 
+The Associations app has no account, and it saves associations one expense row
+at a time. Expenses that differ only by account are therefore sent as one row,
+under the lowest `ExpenseId` of the group
+(`database/data/Views/v_AssociationsAppExpenseIds.sql`). Anything that reads
+associations back must use that view to match them to `data.ExpenseSummary`.
+
 Nothing in this folder is deployed. There is no pipeline to donbot.
 
 ## Files
