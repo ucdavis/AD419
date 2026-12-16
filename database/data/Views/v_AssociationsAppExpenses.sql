@@ -1,12 +1,11 @@
 CREATE VIEW [data].[v_AssociationsAppExpenses]
 AS
 -- Rows for the Associations app's AllAE_Expenses table on CAES-DONBOT, one
--- per ExpenseSummary row. Column names match the donbot table. W106 travel
--- rows are reported outside the report and are left out.
+-- per ExpenseSummary group without account (v_AssociationsAppExpenseIds, which
+-- also leaves out W106 travel). Column names match the donbot table.
 --
--- Every lookup is a left join or a correlated subquery so an expense with no
--- match is still written, with a blank description. Last year's inner joins
--- dropped such rows silently.
+-- Every lookup is a left join so an expense with no match is still written,
+-- with a blank description. Last year's inner joins dropped such rows silently.
 --
 -- Flags:
 --   auto-associated (any staged association)        isAssociated 1, isAssociable 0
@@ -31,16 +30,19 @@ SELECT
     e.[JobCode]                      AS [TitleCd],
     ISNULL(t.[Name], '')             AS [Title_Code_Name],
     e.[ExpenseSfn]                   AS [Exp_SFN],
-    e.[Expenses],
+    ids.[AppExpenses]                AS [Expenses],
     e.[FteSfn]                       AS [FTE_SFN],
-    e.[Fte]                          AS [FTE],
-    CAST(CASE WHEN assoc.[ExpenseId] IS NOT NULL THEN 1 ELSE 0 END AS TINYINT) AS [isAssociated],
+    ids.[AppFte]                     AS [FTE],
+    CAST(ids.[IsAssociated] AS TINYINT) AS [isAssociated],
     CAST(CASE
-        WHEN assoc.[ExpenseId] IS NOT NULL THEN 0
+        WHEN ids.[IsAssociated] = 1 THEN 0
         WHEN excluded.[AEProjectNumber] IS NOT NULL THEN 0
         ELSE 1
     END AS TINYINT) AS [isAssociable]
 FROM [data].[ExpenseSummary] e
+-- Only the row each group is named after.
+JOIN [data].[v_AssociationsAppExpenseIds] ids
+    ON ids.[ExpenseId] = e.[ExpenseId] AND ids.[AppExpenseId] = e.[ExpenseId]
 LEFT JOIN [data].[ChartSegments] proj
     ON proj.[SegmentName] = 'Project' AND proj.[Code] = e.[Project]
 LEFT JOIN [data].[ChartSegments] act
@@ -69,16 +71,10 @@ LEFT JOIN (
 ) pgmPi
     ON pgmPi.[ProjectNumber] = e.[Project]
 LEFT JOIN (
-    SELECT DISTINCT s.[ExpenseId]
-    FROM [data].[StagedAssociations] s
-) assoc
-    ON assoc.[ExpenseId] = e.[ExpenseId]
-LEFT JOIN (
     SELECT DISTINCT p.[AEProjectNumber]
     FROM [data].[Projects] p
     JOIN [data].[AutoAssociationExcludedProjects] x
         ON x.[AccessionNumber] = p.[AccessionNumber]
     WHERE p.[AEProjectNumber] IS NOT NULL
 ) excluded
-    ON excluded.[AEProjectNumber] = e.[Project]
-WHERE e.[RuleExclusion] IS NULL OR e.[RuleExclusion] <> N'W106Travel';
+    ON excluded.[AEProjectNumber] = e.[Project];
