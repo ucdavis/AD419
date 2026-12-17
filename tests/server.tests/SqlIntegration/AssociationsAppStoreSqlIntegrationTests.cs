@@ -380,6 +380,54 @@ public class AssociationsAppStoreSqlIntegrationTests(SqlServerDataDbFixture fixt
         (await store.CountManualAssociationsAsync(CancellationToken.None)).Should().Be(2);
     }
 
+    [Fact]
+    public async Task ReadFinalData_returns_both_tables_whole()
+    {
+        var (store, options) = await CreateAsync();
+        await ExecuteAsync(
+            options,
+            """
+            INSERT INTO dbo.AllAE_Expenses (ExpenseID, Entity, PI_Name, Expenses, FTE, isAssociated, isAssociable) VALUES
+                (1, 3110, N'O''Brien é', 12.34, 0.5000, 1, 0), (2, 3110, NULL, 5.00, 0, 0, 1);
+            INSERT INTO dbo.Associations (ExpenseID, OrgR, Accession, Expenses, FTE) VALUES
+                (1, 'AAAA', '1000001', 6.17, 0.25), (1, 'AAAA', '1000002', 6.17, 0.25), (2, 'BBBB', '1000001', 5, 0);
+            """);
+
+        var data = await store.ReadFinalDataAsync(CancellationToken.None);
+
+        data.Expenses.Rows.Count.Should().Be(2);
+        data.Expenses.Columns.Count.Should().Be(25);
+        data.Expenses.Rows[0]["PI_Name"].Should().Be("O'Brien é");
+        data.Expenses.Rows[0]["Expenses"].Should().Be(12.34m);
+        data.Associations.Rows.Count.Should().Be(3);
+        data.Associations.Columns["Expenses"]!.DataType.Should().Be(typeof(double));
+    }
+
+    [Fact]
+    public async Task ReadFinalData_on_empty_tables_returns_empty_tables()
+    {
+        var (store, _) = await CreateAsync();
+
+        var data = await store.ReadFinalDataAsync(CancellationToken.None);
+
+        data.Expenses.Rows.Count.Should().Be(0);
+        data.Expenses.Columns.Contains("ExpenseID").Should().BeTrue();
+        data.Associations.Rows.Count.Should().Be(0);
+        data.Associations.Columns.Contains("Accession").Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ReadFinalData_fails_clearly_when_a_table_is_missing()
+    {
+        var (store, options) = await CreateAsync();
+        await ExecuteAsync(options, "DROP TABLE dbo.Associations;");
+
+        var act = () => store.ReadFinalDataAsync(CancellationToken.None);
+
+        (await act.Should().ThrowAsync<AssociationsAppWriteException>())
+            .Which.Message.Should().Contain("Associations");
+    }
+
     private async Task<(LinkedServerAssociationsAppStore Store, AssociationsAppOptions Options)> CreateAsync()
     {
         var options = await AssociationsAppTargetDatabase.CreateAsync(fixture, Linked);

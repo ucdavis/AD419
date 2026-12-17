@@ -112,4 +112,18 @@ internal sealed class FakeAssociationsAppStore : IAssociationsAppStore
 
         return Task.CompletedTask;
     }
+
+    public AssociationsAppFinalData FinalData { get; set; } = new(new DataTable(), new DataTable());
+    public Exception? ReadFailure { get; set; }
+
+    public Task<AssociationsAppFinalData> ReadFinalDataAsync(CancellationToken cancellationToken)
+    {
+        Calls.Add("read");
+        if (ReadFailure is not null)
+        {
+            throw ReadFailure;
+        }
+
+        return Task.FromResult(FinalData);
+    }
 }

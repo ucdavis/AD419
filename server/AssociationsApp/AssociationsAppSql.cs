@@ -69,6 +69,18 @@ public static class AssociationsAppSql
         """;
 
     /// <summary>
+    /// Every expense and every association, as two result sets in one batch.
+    /// Manual associations are finished when this runs, so it takes no locks.
+    /// </summary>
+    public static string ReadFinalDataBatch(string database) =>
+        $"""
+        SELECT * FROM {Table(database, AssociationsAppTables.Expenses)} ORDER BY [ExpenseID];
+        SELECT [ExpenseID], [OrgR], [Accession], [Expenses], [FTE]
+        FROM {Table(database, AssociationsAppTables.Associations)}
+        ORDER BY [ExpenseID], [Accession];
+        """;
+
+    /// <summary>
     /// Empty copies of the target tables, replacing any left by a failed
     /// attempt. SELECT INTO gives them the target's exact column types.
     /// </summary>
