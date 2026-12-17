@@ -1,3 +1,4 @@
+using Server.AssociationsApp;
 using Server.Core.Domain;
 
 namespace Server.Models.AssociationsApp;
@@ -47,4 +48,38 @@ public sealed record ManualAssociationsConfirmationRequiredResponse(int ManualAs
     public const string ConfirmationRequiredCode = "ManualAssociationsConfirmationRequired";
 
     public string Code { get; } = ConfirmationRequiredCode;
+}
+
+/// <summary>The copy pulled from the Associations app when Manual Associations was completed.</summary>
+/// <param name="WriteCompletedAt">When the write the expenses were checked against finished.</param>
+public sealed record FinalPullDto(
+    DateTimeOffset PulledAt,
+    string? ByName,
+    int FiscalYear,
+    int ExpenseRows,
+    decimal ExpenseTotal,
+    decimal ExpenseFteTotal,
+    int AssociationRows,
+    decimal AssociationTotal,
+    decimal AssociationFteTotal,
+    int Under100ProjectCount,
+    int Under100AssociationRows,
+    decimal Under100Total,
+    DateTimeOffset? WriteCompletedAt)
+{
+    public static FinalPullDto From(FinalPull pull, DateTimeOffset? writeCompletedAt) =>
+        new(
+            pull.PulledAt,
+            pull.ByName,
+            pull.FiscalYear,
+            pull.ExpenseRows,
+            pull.ExpenseTotal,
+            pull.ExpenseFteTotal,
+            pull.AssociationRows,
+            pull.AssociationTotal,
+            pull.AssociationFteTotal,
+            pull.Under100ProjectCount,
+            pull.Under100AssociationRows,
+            pull.Under100Total,
+            writeCompletedAt);
 }

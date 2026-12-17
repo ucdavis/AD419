@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Server.AssociationsApp;
+using Server.Core.Data;
 using Server.Core.Domain;
 using Server.Models.AssociationsApp;
 using Server.Workflow;
@@ -7,12 +9,36 @@ using Server.Workflow;
 namespace Server.Controllers;
 
 // The write to the Associations app (AD419 Next) itself happens when the
-// Auto-Associations stage is confirmed, through WorkflowController. This
-// controller reports on it and reruns it.
+// Auto-Associations stage is confirmed, and the pull back when Manual
+// Associations is completed, both through WorkflowController. This controller
+// reports on them and reruns the write.
 public sealed class AssociationsAppController(
     IWorkflowService workflowService,
-    IAssociationsAppWriter writer) : ApiControllerBase
+    IAssociationsAppWriter writer,
+    IFinalDataStore finalData,
+    AppDbContext appDb) : ApiControllerBase
 {
+    /// <summary>
+    /// The copy pulled from the Associations app when Manual Associations was
+    /// completed, or no content before the first pull.
+    /// </summary>
+    [HttpGet("pull")]
+    public async Task<ActionResult<FinalPullDto>> Pull(CancellationToken cancellationToken)
+    {
+        var pull = await finalData.GetLatestPullAsync(cancellationToken);
+        if (pull is null)
+        {
+            return NoContent();
+        }
+
+        var writeCompletedAt = await appDb.AssociationsAppWrites
+            .AsNoTracking()
+            .Where(write => write.Id == pull.AssociationsAppWriteId)
+            .Select(write => write.CompletedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+        return Ok(FinalPullDto.From(pull, writeCompletedAt));
+    }
+
     [HttpGet("status")]
     public async Task<ActionResult<AssociationsAppStatusResponse>> Status(CancellationToken cancellationToken)
     {

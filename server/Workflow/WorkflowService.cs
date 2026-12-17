@@ -19,7 +19,8 @@ public sealed class WorkflowService(
     IOrgRReviewSeeder orgRReviewSeeder,
     IAutoAssociationBuilder autoAssociationBuilder,
     IJobCodeClassificationService jobCodeClassifications,
-    IAssociationsAppWriter associationsAppWriter) : IWorkflowService
+    IAssociationsAppWriter associationsAppWriter,
+    IAssociationsAppPuller associationsAppPuller) : IWorkflowService
 {
     public async Task<WorkflowRun> GetOrCreateCurrentRunAsync(
         ClaimsPrincipal user,
@@ -129,6 +130,15 @@ public sealed class WorkflowService(
                     AssociationsAppWriteKind.Confirm,
                     discardManualAssociations,
                     cancellationToken);
+            }
+
+            if (definition.Id == WorkflowStageIds.ManualAssociations)
+            {
+                // Manual associations are final once this stage is complete.
+                // The finished data is copied here for the final report. A
+                // failing pull throws before the stage state is saved, so the
+                // stage stays open and Post-Association Review stays locked.
+                await associationsAppPuller.PullAsync(run, user, cancellationToken);
             }
 
             CompleteStage(state, user, now);
