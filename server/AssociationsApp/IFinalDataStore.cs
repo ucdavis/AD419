@@ -23,9 +23,6 @@ public interface IFinalDataStore
     /// <exception cref="AssociationsAppWriteException">The copy could not be saved.</exception>
     Task SaveAsync(DataTable expenses, DataTable finalAssociations, FinalPull pull, CancellationToken cancellationToken);
 
-    /// <summary>When the latest auto-association build ran, or null with no build.</summary>
-    Task<DateTimeOffset?> ReadBuiltAtAsync(CancellationToken cancellationToken);
-
     /// <summary>The saved pull, if it was checked against one of these writes.</summary>
     Task<FinalPull?> GetLatestPullAsync(IReadOnlyCollection<int> writeIds, CancellationToken cancellationToken);
 }

@@ -422,18 +422,6 @@ public class AssociationsAppWriterTests
         status.LastSuccessfulWrite!.Id.Should().Be(second.Id);
     }
 
-    [Fact]
-    public async Task Write_records_the_projects_under_100_of_the_build()
-    {
-        var harness = await Harness.CreateAsync();
-        harness.FinalData.Under100["GLABC0001"] = ["1000005", "1000006"];
-
-        var write = await harness.WriteAsync();
-
-        System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string[]>>(write.Under100Projects!)!
-            .Should().ContainKey("GLABC0001").WhoseValue.Should().Equal("1000005", "1000006");
-    }
-
     private sealed class Harness
     {
         public required AppDbContext Db { get; init; }
@@ -442,7 +430,6 @@ public class AssociationsAppWriterTests
         public required FakeAssociationsAppSource Source { get; init; }
         public required AssociationsAppWriteLock WriteLock { get; init; }
         public required AssociationsAppWriter Writer { get; init; }
-        public required FakeFinalDataStore FinalData { get; init; }
 
         public static async Task<Harness> CreateAsync(AssociationsAppWriteLock? writeLock = null)
         {
@@ -460,16 +447,14 @@ public class AssociationsAppWriterTests
             var store = new FakeAssociationsAppStore();
             var source = new FakeAssociationsAppSource();
             writeLock ??= new AssociationsAppWriteLock();
-            var finalData = new FakeFinalDataStore();
             return new Harness
             {
-                FinalData = finalData,
                 Db = db,
                 Run = run,
                 Store = store,
                 Source = source,
                 WriteLock = writeLock,
-                Writer = new AssociationsAppWriter(db, source, store, finalData, writeLock, NullLogger<AssociationsAppWriter>.Instance),
+                Writer = new AssociationsAppWriter(db, source, store, writeLock, NullLogger<AssociationsAppWriter>.Instance),
             };
         }
 

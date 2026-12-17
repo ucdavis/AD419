@@ -49,47 +49,6 @@ public sealed class AssociationsAppPullerTests
     }
 
     [Fact]
-    public async Task Pull_splits_locked_expenses_over_the_projects_recorded_with_the_write()
-    {
-        var harness = await Harness.CreateAsync();
-        harness.Write.Under100Projects = """{"GLABC0001":["1000007"]}""";
-        await harness.Db.SaveChangesAsync();
-        // Rebuilt since the write: the current build says 1000005.
-        harness.FinalData.BuiltAt = DateTimeOffset.UtcNow;
-
-        await harness.PullAsync();
-
-        Under100Accessions(harness).Should().Equal("1000007");
-    }
-
-    [Fact]
-    public async Task Pull_refuses_a_write_without_its_projects_when_auto_associations_were_rebuilt_after_it()
-    {
-        var harness = await Harness.CreateAsync();
-        harness.Write.StartedAt = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
-        await harness.Db.SaveChangesAsync();
-        harness.FinalData.BuiltAt = new DateTimeOffset(2026, 12, 2, 0, 0, 0, TimeSpan.Zero);
-
-        var act = () => harness.PullAsync();
-
-        (await act.Should().ThrowAsync<AssociationsAppWriteException>()).Which.Message.Should().Contain("rebuilt");
-        harness.FinalData.Saves.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task Pull_uses_the_current_build_for_a_write_without_its_projects_made_after_the_build()
-    {
-        var harness = await Harness.CreateAsync();
-        harness.Write.StartedAt = new DateTimeOffset(2026, 12, 2, 0, 0, 0, TimeSpan.Zero);
-        await harness.Db.SaveChangesAsync();
-        harness.FinalData.BuiltAt = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
-
-        await harness.PullAsync();
-
-        Under100Accessions(harness).Should().Equal("1000005");
-    }
-
-    [Fact]
     public async Task Pull_shortens_a_long_name_and_email_as_the_write_does()
     {
         var harness = await Harness.CreateAsync();
@@ -138,12 +97,6 @@ public sealed class AssociationsAppPullerTests
         harness.FinalData.Latest = new FinalPull { AssociationsAppWriteId = harness.Write.Id, FiscalYear = 2026 };
         (await harness.Puller.GetLatestPullAsync(harness.Run, CancellationToken.None)).Should().BeSameAs(harness.FinalData.Latest);
     }
-
-    private static List<string> Under100Accessions(Harness harness) =>
-        harness.FinalData.Saves[0].Associations.Rows.Cast<DataRow>()
-            .Where(row => (string)row["Source"] == FinalPullCalculator.SourceUnder100)
-            .Select(row => (string)row["Accession"])
-            .ToList();
 
     [Fact]
     public async Task Pull_fails_without_a_write()

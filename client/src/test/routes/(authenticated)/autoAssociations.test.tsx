@@ -55,6 +55,8 @@ const lastWrite = {
 };
 
 interface MockOptions {
+  // Auto-Associations is already complete (the write is done).
+  complete?: boolean;
   completeFails?: boolean;
   // Text of a 409 from the write to the Associations app.
   completeWriteError?: string;
@@ -69,7 +71,11 @@ interface MockOptions {
 }
 
 function mockApi(options: MockOptions) {
-  let snapshot = createWorkflowSnapshot(completedUpstream);
+  let snapshot = createWorkflowSnapshot(
+    options.complete
+      ? { ...completedUpstream, 'auto-associations': 'Complete', 'manual-associations': 'InProgress' }
+      : completedUpstream
+  );
   const completeBodies: Array<{ discardManualAssociations?: boolean; status: string }> = [];
   server.use(
     http.get('/api/associationsapp/status', () =>
@@ -710,6 +716,22 @@ describe('Auto-Associations stage', () => {
       expect(
         screen.getByText(`Built ${new Date(build.builtAt).toLocaleString()}`)
       ).toBeInTheDocument();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('has no rebuild button once the stage is complete', async () => {
+    mockApi({ complete: true, hasBuild: true });
+    const { cleanup } = renderRoute({ initialPath: '/workflow/auto-associations' });
+
+    try {
+      expect(
+        await screen.findByText(`Built ${new Date(build.builtAt).toLocaleString()}`)
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole('button', { name: 'Rebuild auto-associations' })
+      ).not.toBeInTheDocument();
     } finally {
       cleanup();
     }

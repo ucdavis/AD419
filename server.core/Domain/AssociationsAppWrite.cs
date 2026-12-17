@@ -88,12 +88,6 @@ public class AssociationsAppWrite
     [Precision(19, 6)]
     public decimal SourceAssociationFteTotal { get; set; }
 
-    // The projects under $100 the write left out and locked their expenses
-    // against, as JSON: AE project number to accessions. The pull splits the
-    // locked expenses over these, so a rebuild after the write cannot change
-    // where they go. Null on writes made before it was recorded.
-    public string? Under100Projects { get; set; }
-
     /// <summary>Manual associations that were in the Associations app and were replaced by this write.</summary>
     public int ManualAssociationsDiscarded { get; set; }
 

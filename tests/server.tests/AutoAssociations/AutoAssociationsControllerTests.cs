@@ -1,9 +1,11 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Server.AutoAssociations;
 using Server.Controllers;
 using Server.Core.Domain;
 using Server.Models.AutoAssociations;
+using Server.Workflow;
 
 namespace Server.Tests.AutoAssociations;
 
@@ -98,6 +100,30 @@ public class AutoAssociationsControllerTests
 
         result.Should().BeOfType<ConflictObjectResult>()
             .Which.Value.Should().Be("Auto-associations have not run yet.");
+        builder.Builds.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Rebuild_conflicts_once_auto_associations_is_complete()
+    {
+        // The Associations app was written from this build; a rebuild would
+        // change which projects its locked expenses belong to.
+        await using var db = await CreateDbWithRunAsync();
+        var run = await db.WorkflowRuns.SingleAsync();
+        db.WorkflowStageStates.Add(new WorkflowStageState
+        {
+            WorkflowRunId = run.Id,
+            StageId = WorkflowStageIds.AutoAssociations,
+            Status = WorkflowStageStatus.Complete,
+        });
+        await db.SaveChangesAsync();
+        var builder = new FakeAutoAssociationBuilder();
+        var controller = new AutoAssociationsController(new StubReportService { Build = NewBuild }, builder, db);
+
+        var result = await controller.Rebuild(CancellationToken.None);
+
+        result.Should().BeOfType<ConflictObjectResult>()
+            .Which.Value.Should().BeOfType<string>().Which.Should().Contain("Reopen Auto-Associations");
         builder.Builds.Should().BeEmpty();
     }
 

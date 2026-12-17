@@ -40,7 +40,6 @@ public sealed class AssociationsAppWriteEndToEndSqlIntegrationTests(SqlServerDat
             appDb,
             new AssociationsAppSource(dataDb),
             store,
-            new SqlFinalDataStore(dataDb, new ConfigurationBuilder().Build()),
             new AssociationsAppWriteLock(),
             NullLogger<AssociationsAppWriter>.Instance);
 
@@ -121,7 +120,7 @@ public sealed class AssociationsAppWriteEndToEndSqlIntegrationTests(SqlServerDat
             new ConfigurationBuilder().Build(),
             NullLogger<LinkedServerAssociationsAppStore>.Instance);
         var writer = new AssociationsAppWriter(
-            appDb, new AssociationsAppSource(dataDb), store, new SqlFinalDataStore(dataDb, new ConfigurationBuilder().Build()), new AssociationsAppWriteLock(), NullLogger<AssociationsAppWriter>.Instance);
+            appDb, new AssociationsAppSource(dataDb), store, new AssociationsAppWriteLock(), NullLogger<AssociationsAppWriter>.Instance);
 
         var act = () => writer.WriteAsync(run, User, AssociationsAppWriteKind.Confirm, false, CancellationToken.None);
 

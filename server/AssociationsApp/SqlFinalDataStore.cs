@@ -106,19 +106,6 @@ public sealed class SqlFinalDataStore(DataDbContext db, IConfiguration configura
         }
     }
 
-    public async Task<DateTimeOffset?> ReadBuiltAtAsync(CancellationToken cancellationToken)
-    {
-        await using var connection = await OpenAsync(cancellationToken);
-        // BuiltAt is stored as UTC (SYSUTCDATETIME).
-        return await connection.QuerySingleOrDefaultAsync<DateTimeOffset?>(Command(
-            """
-            SELECT TOP (1) TODATETIMEOFFSET([BuiltAt], 0)
-            FROM [data].[AutoAssociationBuilds]
-            ORDER BY [BuildId] DESC;
-            """,
-            cancellationToken));
-    }
-
     public async Task<FinalPull?> GetLatestPullAsync(IReadOnlyCollection<int> writeIds, CancellationToken cancellationToken)
     {
         if (writeIds.Count == 0)

@@ -143,24 +143,6 @@ public sealed class FinalDataStoreSqlIntegrationTests(SqlServerDataDbFixture fix
         (await store.GetLatestPullAsync([41, 42], CancellationToken.None))!.AssociationsAppWriteId.Should().Be(42);
     }
 
-    [Fact]
-    public async Task ReadBuiltAt_returns_when_the_latest_build_ran()
-    {
-        await fixture.ClearDataTablesAsync();
-        await ExecuteAsync("DELETE FROM [data].[AutoAssociationBuilds];");
-        (await Store().ReadBuiltAtAsync(CancellationToken.None)).Should().BeNull();
-
-        await ExecuteAsync(
-            """
-            INSERT INTO [data].[AutoAssociationBuilds] ([CycleStart], [CycleEnd], [BuiltAt], [SummaryRows], [AssociationRows], [ExcludedProjects], [Misclassified204Rows])
-            VALUES ('2025-10-01', '2026-09-30', '2026-12-01T08:00:00', 1, 1, 0, 0),
-                   ('2025-10-01', '2026-09-30', '2026-12-02T09:30:00', 1, 1, 0, 0);
-            """);
-
-        (await Store().ReadBuiltAtAsync(CancellationToken.None))
-            .Should().Be(new DateTimeOffset(2026, 12, 2, 9, 30, 0, TimeSpan.Zero));
-    }
-
     private SqlFinalDataStore Store() =>
         new(fixture.CreateDataDbContext(), new ConfigurationBuilder().Build());
 

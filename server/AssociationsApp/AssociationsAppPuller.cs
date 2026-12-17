@@ -1,7 +1,6 @@
 using System.Data;
 using System.Globalization;
 using System.Security.Claims;
-using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Server.Core.Data;
 using Server.Core.Domain;
@@ -83,7 +82,9 @@ public sealed class AssociationsAppPuller(
         }
 
         FinalPullCalculator.CheckAgainstWrite(data.Expenses, write);
-        var under100 = await Under100ProjectsAsync(write, cancellationToken);
+        // Rebuild is refused once Auto-Associations is complete, so the
+        // current build is the one the write locked expenses against.
+        var under100 = await finalData.ReadUnder100ProjectsAsync(cancellationToken);
         FinalPullCalculator.CheckLockedExpenses(data.Expenses, data.Associations, under100);
         var associations = FinalPullCalculator.BuildFinalAssociations(data.Expenses, data.Associations, under100);
         FinalPullCalculator.CheckComplete(data.Expenses, associations);
@@ -119,31 +120,6 @@ public sealed class AssociationsAppPuller(
             pull.ExpenseRows,
             pull.AssociationRows);
         return pull;
-    }
-
-    // The projects the write locked expenses against. A write made before
-    // they were recorded falls back to the current build, which is only
-    // safe while nothing has rebuilt it since.
-    private async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> Under100ProjectsAsync(
-        AssociationsAppWrite write,
-        CancellationToken cancellationToken)
-    {
-        if (write.Under100Projects is not null)
-        {
-            var recorded = JsonSerializer.Deserialize<Dictionary<string, List<string>>>(write.Under100Projects) ?? [];
-            // Keys are kept as recorded; the calculator trims and merges them.
-            return recorded.ToDictionary(pair => pair.Key, pair => (IReadOnlyList<string>)pair.Value);
-        }
-
-        var builtAt = await finalData.ReadBuiltAtAsync(cancellationToken);
-        if (builtAt > write.StartedAt)
-        {
-            throw new AssociationsAppWriteException(
-                "Auto-associations were rebuilt after the last write to the Associations app, so the projects under $100 " +
-                "that write left out are not known. Reset from Manual Associations to write this cycle's data again.");
-        }
-
-        return await finalData.ReadUnder100ProjectsAsync(cancellationToken);
     }
 
     // Float association amounts go through decimal, as the checks do.

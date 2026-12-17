@@ -19,9 +19,8 @@ the expenses (count, dollars and FTE) still match the last successful write,
 and unless every expense that should be associated is, in full, in dollars
 and FTE. It then adds associations for the expenses on projects under $100,
 which the write sends locked (isAssociated 0, isAssociable 0) with their
-projects left out. Each write records those projects, so the pull splits the
-locked expenses over the same ones even if auto-associations were rebuilt
-since. It then replaces `data.FinalExpenses`, `data.FinalAssociations` and
+projects left out. Auto-associations cannot be rebuilt once Auto-Associations
+is complete, so these are the same projects the write left out. It then replaces `data.FinalExpenses`, `data.FinalAssociations` and
 `data.FinalPulls` in the data database for the final report. ExpenseIDs there are donbot's
 group ids. The read needs no access beyond what the write already has.
 
