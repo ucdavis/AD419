@@ -146,6 +146,23 @@ public sealed class WorkflowService(
                     user,
                     async () =>
                     {
+                        // Another request may have reset the workflow while
+                        // the pull ran (an OrgR or classification change, say).
+                        // Saving these stage states would undo that reset.
+                        var autoAssociationsStillComplete = await dbContext.WorkflowStageStates
+                            .AsNoTracking()
+                            .AnyAsync(
+                                stage => stage.WorkflowRunId == run.Id
+                                    && stage.StageId == WorkflowStageIds.AutoAssociations
+                                    && stage.Status == WorkflowStageStatus.Complete,
+                                CancellationToken.None);
+                        if (!autoAssociationsStillComplete)
+                        {
+                            throw new AssociationsAppWriteException(
+                                "Auto-Associations was reopened while the associations were being pulled, so Manual " +
+                                "Associations was not completed. Complete the earlier stages again first.");
+                        }
+
                         CompleteAndStartNext(states, state, definition, user, now);
                         Touch(run, user, now);
                         await dbContext.SaveChangesAsync(CancellationToken.None);

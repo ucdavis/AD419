@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Server.AssociationsApp;
 using Server.AutoAssociations;
 using Server.Controllers;
 using Server.Core.Domain;
@@ -16,7 +17,7 @@ public class AutoAssociationsControllerTests
     {
         await using var db = TestDbContextFactory.CreateInMemory();
         var service = new StubReportService();
-        var controller = new AutoAssociationsController(service, new FakeAutoAssociationBuilder(), db);
+        var controller = new AutoAssociationsController(service, new FakeAutoAssociationBuilder(), db, new AssociationsAppWriteLock());
 
         (await controller.Build(CancellationToken.None)).Should().BeOfType<ConflictObjectResult>();
         (await controller.Rule204(CancellationToken.None)).Should().BeOfType<ConflictObjectResult>();
@@ -44,7 +45,7 @@ public class AutoAssociationsControllerTests
         });
         await db.SaveChangesAsync();
         var service = new StubReportService();
-        var controller = new AutoAssociationsController(service, new FakeAutoAssociationBuilder(), db);
+        var controller = new AutoAssociationsController(service, new FakeAutoAssociationBuilder(), db, new AssociationsAppWriteLock());
 
         var result = await controller.Build(CancellationToken.None);
 
@@ -80,7 +81,7 @@ public class AutoAssociationsControllerTests
     {
         await using var db = TestDbContextFactory.CreateInMemory();
         var builder = new FakeAutoAssociationBuilder();
-        var controller = new AutoAssociationsController(new StubReportService(), builder, db);
+        var controller = new AutoAssociationsController(new StubReportService(), builder, db, new AssociationsAppWriteLock());
 
         var result = await controller.Rebuild(CancellationToken.None);
 
@@ -94,13 +95,45 @@ public class AutoAssociationsControllerTests
     {
         await using var db = await CreateDbWithRunAsync();
         var builder = new FakeAutoAssociationBuilder { BuildExists = false };
-        var controller = new AutoAssociationsController(new StubReportService(), builder, db);
+        var controller = new AutoAssociationsController(new StubReportService(), builder, db, new AssociationsAppWriteLock());
 
         var result = await controller.Rebuild(CancellationToken.None);
 
         result.Should().BeOfType<ConflictObjectResult>()
             .Which.Value.Should().Be("Auto-associations have not run yet.");
         builder.Builds.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Rebuild_conflicts_while_a_write_or_pull_is_running()
+    {
+        // Auto-Associations could be completed, and the Associations app
+        // written from the old build, while this rebuild runs.
+        await using var db = await CreateDbWithRunAsync();
+        var builder = new FakeAutoAssociationBuilder();
+        var writeLock = new AssociationsAppWriteLock();
+        writeLock.TryEnter();
+        var controller = new AutoAssociationsController(new StubReportService { Build = NewBuild }, builder, db, writeLock);
+
+        var result = await controller.Rebuild(CancellationToken.None);
+
+        result.Should().BeOfType<ConflictObjectResult>();
+        builder.Builds.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Rebuild_holds_the_write_lock_while_it_runs()
+    {
+        await using var db = await CreateDbWithRunAsync();
+        var writeLock = new AssociationsAppWriteLock();
+        var heldDuringBuild = false;
+        var builder = new FakeAutoAssociationBuilder { OnBuild = () => heldDuringBuild = !writeLock.TryEnter() };
+        var controller = new AutoAssociationsController(new StubReportService { Build = NewBuild }, builder, db, writeLock);
+
+        await controller.Rebuild(CancellationToken.None);
+
+        heldDuringBuild.Should().BeTrue();
+        writeLock.TryEnter().Should().BeTrue();
     }
 
     [Fact]
@@ -118,7 +151,7 @@ public class AutoAssociationsControllerTests
         });
         await db.SaveChangesAsync();
         var builder = new FakeAutoAssociationBuilder();
-        var controller = new AutoAssociationsController(new StubReportService { Build = NewBuild }, builder, db);
+        var controller = new AutoAssociationsController(new StubReportService { Build = NewBuild }, builder, db, new AssociationsAppWriteLock());
 
         var result = await controller.Rebuild(CancellationToken.None);
 
@@ -133,7 +166,7 @@ public class AutoAssociationsControllerTests
         await using var db = await CreateDbWithRunAsync();
         var builder = new FakeAutoAssociationBuilder();
         var service = new StubReportService { Build = NewBuild };
-        var controller = new AutoAssociationsController(service, builder, db);
+        var controller = new AutoAssociationsController(service, builder, db, new AssociationsAppWriteLock());
 
         var result = await controller.Rebuild(CancellationToken.None);
 
@@ -156,7 +189,7 @@ public class AutoAssociationsControllerTests
             BuildFailure = new AutoAssociationBuildException(message, new InvalidOperationException("inner")),
         };
         var service = new StubReportService { Build = NewBuild };
-        var controller = new AutoAssociationsController(service, builder, db);
+        var controller = new AutoAssociationsController(service, builder, db, new AssociationsAppWriteLock());
 
         var result = await controller.Rebuild(CancellationToken.None);
 
@@ -170,7 +203,7 @@ public class AutoAssociationsControllerTests
     {
         await using var db = await CreateDbWithRunAsync();
         var builder = new FakeAutoAssociationBuilder { BuildFailure = new TimeoutException("too slow") };
-        var controller = new AutoAssociationsController(new StubReportService(), builder, db);
+        var controller = new AutoAssociationsController(new StubReportService(), builder, db, new AssociationsAppWriteLock());
 
         await FluentActions.Awaiting(() => controller.Rebuild(CancellationToken.None))
             .Should().ThrowAsync<TimeoutException>();

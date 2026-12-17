@@ -23,6 +23,6 @@ public interface IAssociationsAppPuller
         Func<Task> afterSave,
         CancellationToken cancellationToken);
 
-    /// <summary>The saved copy, if it was pulled against one of this run's writes.</summary>
+    /// <summary>The saved copy, if it was pulled against this run's latest write.</summary>
     Task<FinalPull?> GetLatestPullAsync(WorkflowRun run, CancellationToken cancellationToken);
 }

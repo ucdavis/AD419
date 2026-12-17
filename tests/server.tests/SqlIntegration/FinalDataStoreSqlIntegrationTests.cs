@@ -6,6 +6,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Server.AssociationsApp;
+using Server.Core.Data;
 
 namespace Server.Tests.SqlIntegration;
 
@@ -32,6 +33,20 @@ public sealed class FinalDataStoreSqlIntegrationTests(SqlServerDataDbFixture fix
 
         map.Keys.Should().BeEquivalentTo(["GLABC0001"]);
         map["GLABC0001"].Should().BeEquivalentTo(["1000001", "1000002"]);
+    }
+
+    [Fact]
+    public async Task ReadUnder100Projects_reports_a_database_error_as_a_message()
+    {
+        var missing = new SqlConnectionStringBuilder(fixture.ConnectionString) { InitialCatalog = "NoSuchDatabase" };
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { [DataDbConnection.EnvironmentVariableName] = missing.ConnectionString })
+            .Build();
+        var store = new SqlFinalDataStore(fixture.CreateDataDbContext(), configuration);
+
+        var act = () => store.ReadUnder100ProjectsAsync(CancellationToken.None);
+
+        (await act.Should().ThrowAsync<AssociationsAppWriteException>()).Which.Message.Should().Contain("projects under $100");
     }
 
     [Fact]

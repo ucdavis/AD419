@@ -10,10 +10,11 @@ public static class TestDbContextFactory
     /// Creates a fresh AppDbContext using EFCore InMemory with a unique database name,
     /// so each test starts clean.
     /// </summary>
-    public static AppDbContext CreateInMemory()
+    /// <param name="databaseName">Give two contexts the same name to share one database.</param>
+    public static AppDbContext CreateInMemory(string? databaseName = null)
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseInMemoryDatabase(databaseName: $"TestDb_{Guid.NewGuid():N}")
+            .UseInMemoryDatabase(databaseName: databaseName ?? $"TestDb_{Guid.NewGuid():N}")
             .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
             .EnableSensitiveDataLogging()
             .Options;

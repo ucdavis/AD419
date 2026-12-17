@@ -856,6 +856,30 @@ public class WorkflowServiceTests
     }
 
     [Fact]
+    public async Task An_upstream_reset_during_the_pull_keeps_manual_associations_open()
+    {
+        var name = $"TestDb_{Guid.NewGuid():N}";
+        await using var db = TestDbContextFactory.CreateInMemory(name);
+        await using var otherDb = TestDbContextFactory.CreateInMemory(name);
+        await using var dataDb = TestDbContextFactory.CreateDataInMemory();
+        var puller = new FakeAssociationsAppPuller();
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), new FakeAssociationsAppWriter(), puller);
+        var otherService = new WorkflowService(otherDb, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), new FakeAssociationsAppWriter(), new FakeAssociationsAppPuller());
+        await CompleteThrough(service, WorkflowStageIds.AutoAssociations);
+        // An OrgR mapping changes in another request while the pull runs.
+        puller.BeforeStageSave = () =>
+            otherService.ResetFromStageAsync(WorkflowStageIds.OrgRReview, User, CancellationToken.None).GetAwaiter().GetResult();
+
+        var act = () => service.SetStageStatusAsync(WorkflowStageIds.ManualAssociations, WorkflowStageStatus.Complete, User, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<AssociationsAppWriteException>()).Which.Message.Should().Contain("Auto-Associations");
+        await using var check = TestDbContextFactory.CreateInMemory(name);
+        var states = await check.WorkflowStageStates.ToListAsync();
+        states.Single(s => s.StageId == WorkflowStageIds.AutoAssociations).Status.Should().Be(WorkflowStageStatus.NotStarted);
+        states.Single(s => s.StageId == WorkflowStageIds.ManualAssociations).Status.Should().NotBe(WorkflowStageStatus.Complete);
+    }
+
+    [Fact]
     public async Task Post_association_review_cannot_complete_without_a_pull_for_this_cycle()
     {
         await using var db = TestDbContextFactory.CreateInMemory();

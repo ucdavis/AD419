@@ -41,12 +41,21 @@ public sealed class AssociationsAppPuller(
 
     public async Task<FinalPull?> GetLatestPullAsync(WorkflowRun run, CancellationToken cancellationToken)
     {
-        var writeIds = await appDb.AssociationsAppWrites
+        // Only a pull against the latest write matches what donbot holds: a
+        // later write (Auto-Associations completed again, or a Reset)
+        // replaced what that pull read.
+        var latestWriteId = await appDb.AssociationsAppWrites
             .AsNoTracking()
             .Where(write => write.WorkflowRunId == run.Id && write.Succeeded)
-            .Select(write => write.Id)
-            .ToListAsync(cancellationToken);
-        return await finalData.GetLatestPullAsync(writeIds, cancellationToken);
+            .OrderByDescending(write => write.Id)
+            .Select(write => (int?)write.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (latestWriteId is null)
+        {
+            return null;
+        }
+
+        return await finalData.GetLatestPullAsync([latestWriteId.Value], cancellationToken);
     }
 
     private async Task<FinalPull> RunAsync(WorkflowRun run, ClaimsPrincipal user, CancellationToken cancellationToken)

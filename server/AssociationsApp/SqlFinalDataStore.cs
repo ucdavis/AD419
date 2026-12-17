@@ -14,15 +14,23 @@ public sealed class SqlFinalDataStore(DataDbContext db, IConfiguration configura
     public async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> ReadUnder100ProjectsAsync(
         CancellationToken cancellationToken)
     {
-        await using var connection = await OpenAsync(cancellationToken);
-        var rows = await connection.QueryAsync<(string AeProject, string Accession)>(Command(
-            """
-            SELECT DISTINCT p.[AEProjectNumber], p.[AccessionNumber]
-            FROM [data].[Projects] p
-            JOIN [data].[AutoAssociationExcludedProjects] x ON x.[AccessionNumber] = p.[AccessionNumber]
-            WHERE p.[AEProjectNumber] IS NOT NULL
-            """,
-            cancellationToken));
+        IEnumerable<(string AeProject, string Accession)> rows;
+        try
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            rows = await connection.QueryAsync<(string AeProject, string Accession)>(Command(
+                """
+                SELECT DISTINCT p.[AEProjectNumber], p.[AccessionNumber]
+                FROM [data].[Projects] p
+                JOIN [data].[AutoAssociationExcludedProjects] x ON x.[AccessionNumber] = p.[AccessionNumber]
+                WHERE p.[AEProjectNumber] IS NOT NULL
+                """,
+                cancellationToken));
+        }
+        catch (SqlException ex)
+        {
+            throw new AssociationsAppWriteException($"The projects under $100 could not be read: {ex.Message}", ex);
+        }
 
         return rows
             .GroupBy(row => row.AeProject, StringComparer.OrdinalIgnoreCase)

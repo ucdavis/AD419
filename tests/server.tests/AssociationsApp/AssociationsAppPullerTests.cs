@@ -99,6 +99,19 @@ public sealed class AssociationsAppPullerTests
     }
 
     [Fact]
+    public async Task GetLatestPull_ignores_a_pull_of_an_earlier_write()
+    {
+        // The cycle was written again (completing Auto-Associations again, or
+        // a Reset) after the pull, so the pull no longer matches donbot.
+        var harness = await Harness.CreateAsync();
+        harness.Db.AssociationsAppWrites.Add(new AssociationsAppWrite { WorkflowRunId = harness.Run.Id, Succeeded = true });
+        await harness.Db.SaveChangesAsync();
+        harness.FinalData.Latest = new FinalPull { AssociationsAppWriteId = harness.Write.Id, FiscalYear = 2026 };
+
+        (await harness.Puller.GetLatestPullAsync(harness.Run, CancellationToken.None)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task Pull_fails_without_a_write()
     {
         var harness = await Harness.CreateAsync(withWrite: false);
