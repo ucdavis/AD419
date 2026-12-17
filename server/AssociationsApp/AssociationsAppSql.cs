@@ -72,9 +72,22 @@ public static class AssociationsAppSql
     /// Every expense and every association, as two result sets in one batch.
     /// Manual associations are finished when this runs, so it takes no locks.
     /// </summary>
+    /// <summary>
+    /// The AllAE_Expenses columns copied into data.FinalExpenses. They are
+    /// named so a column added on donbot does not break the copy.
+    /// </summary>
+    public static readonly IReadOnlyList<string> FinalExpenseColumns =
+    [
+        "ExpenseID", "DataSource", "OrgR", "Entity", "Project", "Project_Description", "Activity",
+        "Activity_Description", "PI_Name", "Financial_Department", "Financial_Department_Description", "Fund",
+        "EID", "Employee_Name", "TitleCd", "Title_Code_Name", "Exp_SFN", "Expenses", "FTE_SFN", "FTE",
+        "isAssociated", "isAssociable", "isNonEmpExp", "Sub_Exp_SFN", "Staff_Grp_Cd",
+    ];
+
     public static string ReadFinalDataBatch(string database) =>
         $"""
-        SELECT * FROM {Table(database, AssociationsAppTables.Expenses)} ORDER BY [ExpenseID];
+        SELECT {string.Join(", ", FinalExpenseColumns.Select(column => $"[{column}]"))}
+        FROM {Table(database, AssociationsAppTables.Expenses)} ORDER BY [ExpenseID];
         SELECT [ExpenseID], [OrgR], [Accession], [Expenses], [FTE]
         FROM {Table(database, AssociationsAppTables.Associations)}
         ORDER BY [ExpenseID], [Accession];

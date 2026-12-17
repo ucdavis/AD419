@@ -157,7 +157,12 @@ public static class FinalPullCalculator
                 $"{Count(orphans.Count)} associations have no expense in the Associations app. ExpenseIDs: {Ids(orphans)}.");
         }
 
-        var unassociated = expenses.Rows.Cast<DataRow>().Where(row => !sums.ContainsKey(Id(row))).ToList();
+        // An expense written as $0.00 and 0.0000 FTE has nothing to
+        // associate, so it may be left without an association.
+        var unassociated = expenses.Rows.Cast<DataRow>()
+            .Where(row => !sums.ContainsKey(Id(row)))
+            .Where(row => Decimal(row["Expenses"]) != 0 || Decimal(row["FTE"]) != 0)
+            .ToList();
         if (unassociated.Count > 0)
         {
             var byOrgR = unassociated
@@ -172,7 +177,7 @@ public static class FinalPullCalculator
         }
 
         var partial = expenses.Rows.Cast<DataRow>()
-            .Where(row => Math.Abs(sums[Id(row)] - Decimal(row["Expenses"])) > Tolerance)
+            .Where(row => Math.Abs(sums.GetValueOrDefault(Id(row)) - Decimal(row["Expenses"])) > Tolerance)
             .Select(Id)
             .ToList();
         if (partial.Count > 0)

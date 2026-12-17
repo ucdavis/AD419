@@ -3,6 +3,8 @@ using Dapper;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Server.AssociationsApp;
 
 namespace Server.Tests.SqlIntegration;
@@ -69,6 +71,56 @@ public sealed class FinalDataStoreSqlIntegrationTests(SqlServerDataDbFixture fix
         (await connection.QueryAsync<int>("SELECT [ExpenseID] FROM [data].[FinalExpenses]")).Should().Equal(1);
         (await connection.QueryAsync<int>("SELECT [ExpenseID] FROM [data].[FinalAssociations]")).Should().Equal(1);
         (await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM [data].[FinalPulls]")).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_pull_read_through_the_linked_server_saves_whole_even_with_an_extra_donbot_column()
+    {
+        await fixture.ClearDataTablesAsync();
+        var options = await AssociationsAppTargetDatabase.CreateAsync(fixture, linked: true);
+        await using (var target = AssociationsAppTargetDatabase.Open(options))
+        {
+            await target.ExecuteAsync(
+                """
+                ALTER TABLE dbo.AllAE_Expenses ADD NotInTheCopy INT NULL;
+                """);
+            await target.ExecuteAsync(
+                """
+                INSERT INTO dbo.AllAE_Expenses (ExpenseID, DataSource, OrgR, Entity, Project, PI_Name, Fund, Exp_SFN, Expenses, FTE_SFN, FTE, isAssociated, isAssociable, Staff_Grp_Cd, NotInTheCopy) VALUES
+                    (1, 'UCPath', 'ABCD', 3110, 'GLABC0009', N'O''Brien é', '19900', '201', 12.34, '241', 0.5000, 1, 0, 'X', 7),
+                    (2, 'AE', 'WXYZ', 3110, 'GLABC0001', NULL, '21009', '204', 5.00, NULL, 0, 0, 0, NULL, 8);
+                INSERT INTO dbo.Associations (ExpenseID, OrgR, Accession, Expenses, FTE) VALUES
+                    (1, 'ABCD', '1000001', 6.17, 0.25), (1, 'ABCD', '1000002', 6.17, 0.25);
+                """);
+        }
+
+        var donbot = new LinkedServerAssociationsAppStore(
+            Options.Create(options), new ConfigurationBuilder().Build(), NullLogger<LinkedServerAssociationsAppStore>.Instance);
+        var data = await donbot.ReadFinalDataAsync(CancellationToken.None);
+        var under100 = new Dictionary<string, IReadOnlyList<string>> { ["GLABC0001"] = ["1000005"] };
+        var associations = FinalPullCalculator.BuildFinalAssociations(data.Expenses, data.Associations, under100);
+        await Store().SaveAsync(data.Expenses, associations, Pull(2), CancellationToken.None);
+
+        await using var connection = await OpenAsync();
+        var saved = (await connection.QueryAsync<(int ExpenseID, string? PI_Name, string? Staff_Grp_Cd, decimal Expenses)>(
+            "SELECT [ExpenseID], [PI_Name], [Staff_Grp_Cd], [Expenses] FROM [data].[FinalExpenses] ORDER BY [ExpenseID]")).ToList();
+        saved.Should().Equal((1, "O'Brien é", "X", 12.34m), (2, null, null, 5.00m));
+        (await connection.QueryAsync<(int, string, string)>(
+            "SELECT [ExpenseID], [Accession], [Source] FROM [data].[FinalAssociations] ORDER BY [ExpenseID], [Accession]"))
+            .Should().Equal((1, "1000001", "AssociationsApp"), (1, "1000002", "AssociationsApp"), (2, "1000005", "Under100"));
+    }
+
+    [Fact]
+    public async Task Save_reports_rows_that_do_not_fit_the_copy()
+    {
+        await fixture.ClearDataTablesAsync();
+        var expenses = Expenses(1);
+        expenses.Columns.Add("NotAColumn", typeof(int));
+
+        var act = () => Store().SaveAsync(expenses, Associations((1, "1000001")), Pull(1), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<AssociationsAppWriteException>())
+            .Which.Message.Should().Contain("could not be saved");
     }
 
     [Fact]

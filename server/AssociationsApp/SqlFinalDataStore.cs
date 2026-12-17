@@ -98,6 +98,12 @@ public sealed class SqlFinalDataStore(DataDbContext db, IConfiguration configura
         {
             throw new AssociationsAppWriteException($"The pulled data could not be saved: {ex.Message}", ex);
         }
+        catch (InvalidOperationException ex)
+        {
+            // SqlBulkCopy reports a column that does not match, or a value
+            // that does not fit, this way.
+            throw new AssociationsAppWriteException($"The pulled data could not be saved: {ex.Message}", ex);
+        }
     }
 
     public async Task<FinalPull?> GetLatestPullAsync(CancellationToken cancellationToken)

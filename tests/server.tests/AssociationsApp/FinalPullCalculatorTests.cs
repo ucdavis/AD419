@@ -191,6 +191,30 @@ public sealed class FinalPullCalculatorTests
     }
 
     [Fact]
+    public void CheckComplete_does_not_require_an_association_for_a_zero_expense()
+    {
+        // A group under half a cent and under half of 0.0001 FTE is written as
+        // 0.00 and 0.0000; there is nothing to associate.
+        var expenses = Expenses((1, "ABCD", "P1", 0.00m, 0.0000m, 0, 1), (2, "ABCD", "P1", 10.00m, 0m, 0, 1));
+        var final = FinalPullCalculator.BuildFinalAssociations(expenses, Associations((2, "ABCD", "1000001", 10, 0)), NoUnder100);
+
+        var act = () => FinalPullCalculator.CheckComplete(expenses, final);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void CheckComplete_still_requires_an_association_for_fte_only()
+    {
+        var expenses = Expenses((1, "ABCD", "P1", 0.00m, 0.0100m, 0, 1));
+        var final = FinalPullCalculator.BuildFinalAssociations(expenses, Associations(), NoUnder100);
+
+        var act = () => FinalPullCalculator.CheckComplete(expenses, final);
+
+        act.Should().Throw<AssociationsAppWriteException>().Which.Message.Should().Contain("ABCD 1");
+    }
+
+    [Fact]
     public void CheckComplete_fails_for_a_partial_association()
     {
         var expenses = Expenses((5, "ABCD", "P1", 10.00m, 0m, 0, 1));
