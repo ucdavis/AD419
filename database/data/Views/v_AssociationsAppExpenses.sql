@@ -62,9 +62,10 @@ LEFT JOIN (
     ON pi.[AEProjectNumber] = e.[Project]
 -- An included expense can sit on an AE project that is not on the project
 -- list, or is listed with no PI. PGM still knows the PI, so fall back to it by
--- AE project number. PGM can hold several rows for one project number.
+-- AE project number. PGM can hold several rows for one project number. The
+-- PI is piperson, the same field BuildProjects copies into the project list.
 LEFT JOIN (
-    SELECT pgm.[ProjectNumber], MIN(NULLIF(pgm.[PrincipalInvestigatorNames], '')) AS [Names]
+    SELECT pgm.[ProjectNumber], MIN(NULLIF(pgm.[PiPersons], '')) AS [Names]
     FROM [data].[PGMProjects] pgm
     WHERE pgm.[ProjectNumber] IS NOT NULL
     GROUP BY pgm.[ProjectNumber]
