@@ -67,6 +67,9 @@ public sealed class SqlServerDataDbFixture : IAsyncLifetime
 
         await connection.ExecuteAsync(
             """
+            DELETE FROM [data].[FinalAssociations];
+            DELETE FROM [data].[FinalExpenses];
+            DELETE FROM [data].[FinalPulls];
             DELETE FROM [data].[StagedAssociations];
             DELETE FROM [data].[AutoAssociationExcludedProjects];
             DELETE FROM [data].[ExpenseSummary];

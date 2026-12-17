@@ -34,7 +34,7 @@ public class WorkflowControllerTests
         {
             BuildFailure = new AutoAssociationBuildException("An included transaction has no OrgR; complete the OrgR Review mappings first.", new InvalidOperationException()),
         };
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder, new FakeJobCodeClassificationService(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter());
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder, new FakeJobCodeClassificationService(), new Server.Tests.AssociationsApp.FakeAssociationsAppWriter(), new Server.Tests.AssociationsApp.FakeAssociationsAppPuller());
         foreach (var stage in WorkflowStages.All.Where(stage => stage.IsRequired && stage.Number < 6))
         {
             await service.SetStageStatusAsync(stage.Id, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -97,12 +97,41 @@ public class WorkflowControllerTests
         writer.Writes.Should().Equal((AssociationsAppWriteKind.Confirm, true));
     }
 
+    [Fact]
+    public async Task Completing_manual_associations_returns_conflict_with_the_message_when_the_pull_fails()
+    {
+        var db = TestDbContextFactory.CreateInMemory();
+        var dataDb = TestDbContextFactory.CreateDataInMemory();
+        var puller = new Server.Tests.AssociationsApp.FakeAssociationsAppPuller
+        {
+            Failure = new AssociationsAppWriteException("The Associations app has no expenses."),
+        };
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), new FakeAssociationsAppWriter(), puller);
+        foreach (var stage in WorkflowStages.All.Where(stage => stage.IsRequired && stage.Number < 8))
+        {
+            await service.SetStageStatusAsync(stage.Id, WorkflowStageStatus.Complete, User, CancellationToken.None);
+        }
+
+        var controller = new WorkflowController(service)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { User = User } },
+        };
+
+        var result = await controller.SetStageStatus(
+            WorkflowStageIds.ManualAssociations,
+            new UpdateWorkflowStageRequest(WorkflowStageStatus.Complete),
+            CancellationToken.None);
+
+        result.Result.Should().BeOfType<ConflictObjectResult>().Which.Value
+            .Should().Be("The Associations app has no expenses.");
+    }
+
     private static async Task<(WorkflowController Controller, FakeAssociationsAppWriter Writer)> CreateAtAutoAssociationsAsync()
     {
         var db = TestDbContextFactory.CreateInMemory();
         var dataDb = TestDbContextFactory.CreateDataInMemory();
         var writer = new FakeAssociationsAppWriter();
-        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), writer);
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), writer, new Server.Tests.AssociationsApp.FakeAssociationsAppPuller());
         foreach (var stage in WorkflowStages.All.Where(stage => stage.IsRequired && stage.Number < 7))
         {
             await service.SetStageStatusAsync(stage.Id, WorkflowStageStatus.Complete, User, CancellationToken.None);

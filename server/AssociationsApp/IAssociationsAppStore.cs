@@ -6,6 +6,7 @@ namespace Server.AssociationsApp;
 /// The only code that talks to the Associations app database. A write is:
 /// load the rows into Load_ tables (the live tables are untouched), then swap
 /// them in with one transaction on that server, then drop the load tables.
+/// The finished data is read back with one batch.
 /// </summary>
 public interface IAssociationsAppStore
 {
@@ -37,4 +38,10 @@ public interface IAssociationsAppStore
     Task SwapAsync(SwapExpectations expected, CancellationToken cancellationToken);
 
     Task DropLoadTablesAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reads every expense and association back, for the copy made when
+    /// Manual Associations is completed.
+    /// </summary>
+    Task<AssociationsAppFinalData> ReadFinalDataAsync(CancellationToken cancellationToken);
 }

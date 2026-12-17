@@ -96,6 +96,8 @@ builder.Services.AddSingleton<AssociationsAppWriteLock>();
 builder.Services.AddScoped<IAssociationsAppSource, AssociationsAppSource>();
 builder.Services.AddScoped<IAssociationsAppStore, LinkedServerAssociationsAppStore>();
 builder.Services.AddScoped<IAssociationsAppWriter, AssociationsAppWriter>();
+builder.Services.AddScoped<IFinalDataStore, SqlFinalDataStore>();
+builder.Services.AddScoped<IAssociationsAppPuller, AssociationsAppPuller>();
 builder.Services.AddScoped<IJobCodeClassificationService, JobCodeClassificationService>();
 builder.Services.AddScoped<ImportRunOrchestrator>();
 builder.Services.AddSingleton<IImportRunStarter, ImportRunStarter>();

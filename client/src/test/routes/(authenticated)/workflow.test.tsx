@@ -1492,6 +1492,8 @@ describe('AD419 workflow routes', () => {
           })
         );
       }),
+      // Post-Association Review shows the pull once it opens.
+      http.get('/api/associationsapp/pull', () => new HttpResponse(null, { status: 204 })),
       http.put('/api/workflow/stages/:stageId', async ({ params, request }) => {
         expect(params.stageId).toBe('manual-associations');
         expect(await request.json()).toEqual({ status: 'Complete' });

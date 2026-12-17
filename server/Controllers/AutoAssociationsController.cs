@@ -1,9 +1,12 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Server.AssociationsApp;
 using Server.AutoAssociations;
 using Server.Core.Data;
+using Server.Core.Domain;
 using Server.Models;
 using Server.Models.AutoAssociations;
+using Server.Workflow;
 
 namespace Server.Controllers;
 
@@ -12,7 +15,8 @@ namespace Server.Controllers;
 public sealed class AutoAssociationsController(
     IAutoAssociationReportService reports,
     IAutoAssociationBuilder builder,
-    AppDbContext appDb) : ApiControllerBase
+    AppDbContext appDb,
+    AssociationsAppWriteLock writeLock) : ApiControllerBase
 {
     private const string NoCycleMessage = "No fiscal period has been confirmed in Project Identification.";
 
@@ -54,9 +58,10 @@ public sealed class AutoAssociationsController(
 
     // Reruns the build for the current cycle so changes made upstream after
     // OrgR Review completed (a job code assigned a line, say) reach the
-    // reports without reopening a stage. Stage statuses are not touched. The
-    // procedure replaces the staging tables in one transaction, so a rejected
-    // build leaves the previous one in place.
+    // reports without reopening a stage, until Auto-Associations is complete.
+    // Stage statuses are not touched. The procedure replaces the staging
+    // tables in one transaction, so a rejected build leaves the previous one
+    // in place.
     [HttpPost("rebuild")]
     public async Task<IActionResult> Rebuild(CancellationToken cancellationToken)
     {
@@ -64,6 +69,40 @@ public sealed class AutoAssociationsController(
         if (run is null || !FiscalYearCycle.TryParse(run.FiscalYear, out _))
         {
             return Conflict(NoCycleMessage);
+        }
+
+        // The write to the Associations app holds this lock, so the build
+        // cannot change under a write, and the stage is checked inside it.
+        if (!writeLock.TryEnter())
+        {
+            return Conflict("A write to or pull from the Associations app is running. Try the rebuild again when it is done.");
+        }
+
+        try
+        {
+            return await RebuildAsync(run, cancellationToken);
+        }
+        finally
+        {
+            writeLock.Exit();
+        }
+    }
+
+    private async Task<IActionResult> RebuildAsync(WorkflowRun run, CancellationToken cancellationToken)
+    {
+        // Completing Auto-Associations writes this build to the Associations
+        // app, and the pull back splits its locked expenses by this build's
+        // projects under $100, so it must not change after that.
+        var autoAssociationsComplete = await appDb.WorkflowStageStates.AnyAsync(
+            state => state.WorkflowRunId == run.Id
+                && state.StageId == WorkflowStageIds.AutoAssociations
+                && state.Status == WorkflowStageStatus.Complete,
+            cancellationToken);
+        if (autoAssociationsComplete)
+        {
+            return Conflict(
+                "Auto-associations cannot be rebuilt once Auto-Associations is complete, because the Associations app " +
+                "was written from this build. Reopen Auto-Associations to rebuild.");
         }
 
         // The first build belongs to completing OrgR Review, which checks

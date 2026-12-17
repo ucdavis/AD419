@@ -253,7 +253,7 @@ public sealed class AssociationsAppWriter(
         await appDb.SaveChangesAsync(CancellationToken.None);
     }
 
-    private static string? Truncate(string? value, int maxLength)
+    internal static string? Truncate(string? value, int maxLength)
     {
         if (string.IsNullOrEmpty(value) || value.Length <= maxLength)
         {

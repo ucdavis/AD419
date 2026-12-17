@@ -10,6 +10,9 @@ internal sealed class FakeAutoAssociationBuilder : IAutoAssociationBuilder
     public Exception? BuildFailure { get; set; }
     public bool BuildExists { get; set; } = true;
 
+    // Runs while the build runs.
+    public Action? OnBuild { get; set; }
+
     public Task BuildAsync(FiscalYearCycle cycle, CancellationToken cancellationToken)
     {
         if (BuildFailure is not null)
@@ -17,6 +20,7 @@ internal sealed class FakeAutoAssociationBuilder : IAutoAssociationBuilder
             throw BuildFailure;
         }
 
+        OnBuild?.Invoke();
         Builds.Add(cycle);
         return Task.CompletedTask;
     }

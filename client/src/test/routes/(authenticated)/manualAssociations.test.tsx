@@ -38,6 +38,10 @@ const lastWrite = {
 };
 
 interface MockOptions {
+  // The PUT that completes the stage answers 409 with this text.
+  continueError?: string;
+  // The PUT that completes the stage waits for this.
+  continueGate?: Promise<void>;
   // null: this run has no recorded write to the Associations app.
   lastWrite?: typeof lastWrite | null;
   manualAssociationCount?: number;
@@ -65,6 +69,8 @@ function mockApi(options: MockOptions = {}) {
         manualAssociationCount,
       })
     ),
+    // Step 9, reached by continuing, shows the pull.
+    http.get('/api/associationsapp/pull', () => new HttpResponse(null, { status: 204 })),
     http.post('/api/associationsapp/reset', async ({ request }) => {
       const body = (await request.json()) as { discardManualAssociations: boolean };
       resetBodies.push(body);
@@ -83,7 +89,11 @@ function mockApi(options: MockOptions = {}) {
         manualAssociationCount,
       });
     }),
-    http.put('/api/workflow/stages/manual-associations', () => {
+    http.put('/api/workflow/stages/manual-associations', async () => {
+      await options.continueGate;
+      if (options.continueError) {
+        return HttpResponse.text(options.continueError, { status: 409 });
+      }
       snapshot = createWorkflowSnapshot({
         ...completedUpstream,
         'manual-associations': 'Complete',
@@ -207,6 +217,51 @@ describe('Manual Associations stage', () => {
       cleanup();
     }
   });
+  it('says that continuing pulls the finished associations, and shows it while pulling', async () => {
+    let release: (() => void) | undefined;
+    const continueGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockApi({ continueGate });
+    const user = userEvent.setup();
+    const { cleanup } = renderRoute({ initialPath: '/workflow/manual-associations' });
+
+    try {
+      expect(
+        await screen.findByText(
+          'Continuing copies the finished associations from AD419 Next into this app for the final report. It takes about a minute.'
+        )
+      ).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Continue to Post-Association Review' }));
+
+      expect(await screen.findByRole('button', { name: 'Pulling associations...' })).toBeDisabled();
+    } finally {
+      release?.();
+      cleanup();
+    }
+  });
+
+  it('shows why the pull failed and stays on the step', async () => {
+    mockApi({
+      continueError: '3 expenses that should be associated have no association. By OrgR: ABCD 3 ($12.00).',
+    });
+    const user = userEvent.setup();
+    const { cleanup, router } = renderRoute({ initialPath: '/workflow/manual-associations' });
+
+    try {
+      await user.click(
+        await screen.findByRole('button', { name: 'Continue to Post-Association Review' })
+      );
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        '3 expenses that should be associated have no association. By OrgR: ABCD 3 ($12.00).'
+      );
+      expect(router.state.location.pathname).toBe('/workflow/manual-associations');
+    } finally {
+      cleanup();
+    }
+  });
+
   it('asks again with the server count when manual associations appeared since the page loaded', async () => {
     const { resetBodies } = mockApi({ manualAssociationCount: 0, serverRequiresConfirmation: 3 });
     const user = userEvent.setup();

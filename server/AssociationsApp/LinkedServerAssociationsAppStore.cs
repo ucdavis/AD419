@@ -146,6 +146,24 @@ public sealed class LinkedServerAssociationsAppStore(
         });
     }
 
+    public async Task<AssociationsAppFinalData> ReadFinalDataAsync(CancellationToken cancellationToken)
+    {
+        _options.Validate();
+        var batch = AssociationsAppSql.ReadFinalDataBatch(_options.Database!);
+
+        return await RunAsync(async connection =>
+        {
+            await using var command = Command(connection, AssociationsAppSql.ForServer(batch, _options.LinkedServer));
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            // Load reads one result set and moves the reader on to the next.
+            var expenses = new DataTable(AssociationsAppTables.Expenses);
+            expenses.Load(reader);
+            var associations = new DataTable(AssociationsAppTables.Associations);
+            associations.Load(reader);
+            return new AssociationsAppFinalData(expenses, associations);
+        });
+    }
+
     private async Task<T> RunAsync<T>(Func<SqlConnection, Task<T>> work)
     {
         try

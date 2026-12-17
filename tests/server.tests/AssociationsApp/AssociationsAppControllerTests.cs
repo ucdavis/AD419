@@ -125,11 +125,57 @@ public class AssociationsAppControllerTests
         states.Single(s => s.StageId == WorkflowStageIds.ManualAssociations).Status.Should().Be(WorkflowStageStatus.InProgress);
     }
 
+    [Fact]
+    public async Task Pull_returns_no_content_without_a_pull()
+    {
+        await using var harness = await Harness.CreateAsync(WorkflowStageIds.AutoAssociations);
+
+        var result = await harness.Controller.Pull(CancellationToken.None);
+
+        result.Result.Should().BeOfType<NoContentResult>();
+    }
+
+    [Fact]
+    public async Task Pull_returns_the_latest_pull_with_its_write()
+    {
+        await using var harness = await Harness.CreateAsync(WorkflowStageIds.AutoAssociations);
+        var completedAt = new DateTimeOffset(2026, 12, 16, 23, 2, 0, TimeSpan.Zero);
+        var run = await harness.Db.WorkflowRuns.SingleAsync();
+        var write = new AssociationsAppWrite { WorkflowRunId = run.Id, Succeeded = true, CompletedAt = completedAt };
+        harness.Db.AssociationsAppWrites.Add(write);
+        await harness.Db.SaveChangesAsync();
+        harness.Puller.LatestByRun[run.Id] = new FinalPull
+        {
+            PulledAt = new DateTimeOffset(2026, 12, 17, 22, 14, 0, TimeSpan.Zero),
+            ByName = "Shannon Taylor",
+            FiscalYear = 2026,
+            AssociationsAppWriteId = write.Id,
+            ExpenseRows = 40449,
+            ExpenseTotal = 123.45m,
+            AssociationRows = 5102,
+            AssociationTotal = 120.45m,
+            Under100ProjectCount = 12,
+            Under100AssociationRows = 61,
+            Under100Total = 612.34m,
+        };
+
+        var result = await harness.Controller.Pull(CancellationToken.None);
+
+        var pull = result.Result.Should().BeOfType<OkObjectResult>().Subject.Value
+            .Should().BeOfType<FinalPullDto>().Subject;
+        pull.ByName.Should().Be("Shannon Taylor");
+        pull.ExpenseRows.Should().Be(40449);
+        pull.Under100ProjectCount.Should().Be(12);
+        pull.Under100Total.Should().Be(612.34m);
+        pull.WriteCompletedAt.Should().Be(completedAt);
+    }
+
     private sealed class Harness : IAsyncDisposable
     {
         public required AppDbContext Db { get; init; }
         public required DataDbContext DataDb { get; init; }
         public required FakeAssociationsAppWriter Writer { get; init; }
+        public required FakeAssociationsAppPuller Puller { get; init; }
         public required AssociationsAppController Controller { get; init; }
 
         public static async Task<Harness> CreateAsync(string completedThrough)
@@ -137,7 +183,8 @@ public class AssociationsAppControllerTests
             var db = TestDbContextFactory.CreateInMemory();
             var dataDb = TestDbContextFactory.CreateDataInMemory();
             var writer = new FakeAssociationsAppWriter();
-            var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), writer);
+            var puller = new FakeAssociationsAppPuller();
+            var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), writer, puller);
             foreach (var stage in WorkflowStages.All.Where(stage => stage.IsRequired))
             {
                 await service.SetStageStatusAsync(stage.Id, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -147,11 +194,11 @@ public class AssociationsAppControllerTests
                 }
             }
 
-            var controller = new AssociationsAppController(service, writer)
+            var controller = new AssociationsAppController(service, writer, puller, db)
             {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = User } },
             };
-            return new Harness { Db = db, DataDb = dataDb, Writer = writer, Controller = controller };
+            return new Harness { Db = db, DataDb = dataDb, Writer = writer, Puller = puller, Controller = controller };
         }
 
         public async ValueTask DisposeAsync()

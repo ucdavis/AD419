@@ -29,12 +29,21 @@ import { WORKFLOW_SNAPSHOT_KEY, updateWorkflowStageStatus } from '@/queries.ts';
 import { ConfirmationDialog } from '@/shared/ConfirmationDialog.tsx';
 import type { WorkflowStageStatus } from '@/types.ts';
 import { useNavigate } from '@tanstack/react-router';
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 
 export const EMPTY_STATE_TEXT =
   'Auto-associations have not run yet. Reopen OrgR Review and mark it complete to run them.';
 
-export function AutoAssociationsStage({ status }: { status: WorkflowStageStatus }) {
+export function AutoAssociationsStage({
+  status,
+}: {
+  status: WorkflowStageStatus;
+}) {
   const {
     data: build,
     error: buildError,
@@ -43,20 +52,27 @@ export function AutoAssociationsStage({ status }: { status: WorkflowStageStatus 
   } = useQuery(autoAssociationBuildQueryOptions());
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [activeId, setActiveId] = useState<AutoAssociationsTabId>(AUTO_ASSOCIATIONS_TABS[0].id);
+  const [activeId, setActiveId] = useState<AutoAssociationsTabId>(
+    AUTO_ASSOCIATIONS_TABS[0].id
+  );
   const [confirmingRebuild, setConfirmingRebuild] = useState(false);
   const rebuildMutation = useRebuildAutoAssociations();
   // Read by key, not from rebuildMutation, so a rebuild started before this
   // stage was left and reopened still counts as running.
-  const rebuilding = useIsMutating({ mutationKey: REBUILD_AUTO_ASSOCIATIONS_MUTATION_KEY }) > 0;
-  const { data: associationsApp } = useQuery(associationsAppStatusQueryOptions());
+  const rebuilding =
+    useIsMutating({ mutationKey: REBUILD_AUTO_ASSOCIATIONS_MUTATION_KEY }) > 0;
+  const { data: associationsApp } = useQuery(
+    associationsAppStatusQueryOptions()
+  );
   // Count shown in the discard dialog; null while it is closed.
   const [discardCount, setDiscardCount] = useState<number | null>(null);
   // Confirming the stage also writes the cycle's data to the Associations
   // app. The stage only completes if that write succeeds.
   const continueMutation = useMutation({
     mutationFn: (discardManualAssociations: boolean) =>
-      updateWorkflowStageStatus('auto-associations', 'Complete', { discardManualAssociations }),
+      updateWorkflowStageStatus('auto-associations', 'Complete', {
+        discardManualAssociations,
+      }),
     onError: (error) => {
       // Manual associations appeared after the count was read: ask now.
       const count = confirmationRequiredCount(error);
@@ -66,7 +82,9 @@ export function AutoAssociationsStage({ status }: { status: WorkflowStageStatus 
     },
     onSuccess: (snapshot) => {
       queryClient.setQueryData(WORKFLOW_SNAPSHOT_KEY, snapshot);
-      void queryClient.invalidateQueries({ queryKey: ASSOCIATIONS_APP_STATUS_KEY });
+      void queryClient.invalidateQueries({
+        queryKey: ASSOCIATIONS_APP_STATUS_KEY,
+      });
       void navigate({
         params: { stageId: 'manual-associations' },
         to: '/workflow/$stageId',
@@ -82,7 +100,8 @@ export function AutoAssociationsStage({ status }: { status: WorkflowStageStatus 
     continueMutation.mutate(false);
   };
   const writeError =
-    continueMutation.isError && confirmationRequiredCount(continueMutation.error) === null
+    continueMutation.isError &&
+    confirmationRequiredCount(continueMutation.error) === null
       ? continueMutation.error
       : null;
 
@@ -92,21 +111,28 @@ export function AutoAssociationsStage({ status }: { status: WorkflowStageStatus 
 
   const gateOpen = !buildIsError && buildExists(build);
   const isComplete = status === 'Complete';
-  const activeTab = AUTO_ASSOCIATIONS_TABS.find((tab) => tab.id === activeId) ?? AUTO_ASSOCIATIONS_TABS[0];
+  const activeTab =
+    AUTO_ASSOCIATIONS_TABS.find((tab) => tab.id === activeId) ??
+    AUTO_ASSOCIATIONS_TABS[0];
 
   return (
     <div className="space-y-4">
       <p>
         The rules engine ran when OrgR Review was completed. Review what it
         associated and what it could not. Confirming writes the projects,
-        expenses and auto-associations to the Associations app (AD419 Next)
-        so manual associations can start. Rebuild after changing something
+        expenses and auto-associations to the Associations app (AD419 Next) so
+        manual associations can start. Rebuild after changing something
         upstream, such as a job code, to run the rules again.
       </p>
 
       {buildIsError ? (
         <div className="alert alert-error" role="alert">
-          <span>{apiErrorMessage(buildError, 'Could not load the auto-association build.')}</span>
+          <span>
+            {apiErrorMessage(
+              buildError,
+              'Could not load the auto-association build.'
+            )}
+          </span>
         </div>
       ) : null}
 
@@ -122,19 +148,28 @@ export function AutoAssociationsStage({ status }: { status: WorkflowStageStatus 
             <span className="text-sm text-base-content/70">
               Built {new Date(build.builtAt).toLocaleString()}
             </span>
-            <button
-              className="btn btn-sm"
-              disabled={rebuilding || continueMutation.isPending}
-              onClick={() => setConfirmingRebuild(true)}
-              type="button"
-            >
-              {rebuilding ? 'Rebuilding...' : 'Rebuild auto-associations'}
-            </button>
+            {/* The Associations app was written from this build, so it
+                stays as it is once the stage is complete. */}
+            {isComplete ? null : (
+              <button
+                className="btn btn-sm"
+                disabled={rebuilding || continueMutation.isPending}
+                onClick={() => setConfirmingRebuild(true)}
+                type="button"
+              >
+                {rebuilding ? 'Rebuilding...' : 'Rebuild auto-associations'}
+              </button>
+            )}
           </div>
 
           {rebuildMutation.isError ? (
             <div className="alert alert-error" role="alert">
-              <span>{apiErrorMessage(rebuildMutation.error, 'Could not rebuild auto-associations.')}</span>
+              <span>
+                {apiErrorMessage(
+                  rebuildMutation.error,
+                  'Could not rebuild auto-associations.'
+                )}
+              </span>
             </div>
           ) : null}
 
@@ -196,7 +231,15 @@ export function AutoAssociationsStage({ status }: { status: WorkflowStageStatus 
       ) : null}
 
       <div className="flex items-center justify-between border-t pt-4">
-        <span className={buildIsError ? 'text-warning' : gateOpen ? 'text-success' : 'text-warning'}>
+        <span
+          className={
+            buildIsError
+              ? 'text-warning'
+              : gateOpen
+                ? 'text-success'
+                : 'text-warning'
+          }
+        >
           {buildIsError
             ? 'The auto-associations status could not be loaded.'
             : gateOpen
@@ -225,7 +268,12 @@ export function AutoAssociationsStage({ status }: { status: WorkflowStageStatus 
       ) : null}
       {writeError ? (
         <div className="alert alert-error" role="alert">
-          <span>{apiErrorMessage(writeError, 'Could not write to the Associations app.')}</span>
+          <span>
+            {apiErrorMessage(
+              writeError,
+              'Could not write to the Associations app.'
+            )}
+          </span>
         </div>
       ) : null}
       <DiscardManualAssociationsDialog
