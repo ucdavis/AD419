@@ -13,5 +13,16 @@ public interface IAssociationsAppPuller
     /// <exception cref="AssociationsAppWriteException">
     /// A check failed or the copy could not be made; the previous copy is unchanged.
     /// </exception>
-    Task<FinalPull> PullAsync(WorkflowRun run, ClaimsPrincipal user, CancellationToken cancellationToken);
+    /// <param name="afterSave">
+    /// Runs once the copy is saved, still holding the lock that keeps a write
+    /// or Reset out, so the caller can record the stage as complete first.
+    /// </param>
+    Task<FinalPull> PullAsync(
+        WorkflowRun run,
+        ClaimsPrincipal user,
+        Func<Task> afterSave,
+        CancellationToken cancellationToken);
+
+    /// <summary>The saved copy, if it was pulled against one of this run's writes.</summary>
+    Task<FinalPull?> GetLatestPullAsync(WorkflowRun run, CancellationToken cancellationToken);
 }

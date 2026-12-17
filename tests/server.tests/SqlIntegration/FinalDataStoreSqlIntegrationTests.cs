@@ -47,7 +47,7 @@ public sealed class FinalDataStoreSqlIntegrationTests(SqlServerDataDbFixture fix
         (await connection.QueryAsync<int>("SELECT [ExpenseID] FROM [data].[FinalExpenses]")).Should().Equal(7);
         (await connection.QueryAsync<string>("SELECT [Source] FROM [data].[FinalAssociations]")).Should().Equal("Under100");
         (await connection.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM [data].[FinalPulls]")).Should().Be(1);
-        var latest = await store.GetLatestPullAsync(CancellationToken.None);
+        var latest = await store.GetLatestPullAsync([42], CancellationToken.None);
         latest!.ExpenseRows.Should().Be(1);
         latest.ExpenseTotal.Should().Be(10.25m);
         latest.Under100Total.Should().Be(3.5m);
@@ -128,7 +128,37 @@ public sealed class FinalDataStoreSqlIntegrationTests(SqlServerDataDbFixture fix
     {
         await fixture.ClearDataTablesAsync();
 
-        (await Store().GetLatestPullAsync(CancellationToken.None)).Should().BeNull();
+        (await Store().GetLatestPullAsync([42], CancellationToken.None)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GetLatestPull_ignores_a_pull_of_other_writes()
+    {
+        await fixture.ClearDataTablesAsync();
+        var store = Store();
+        await store.SaveAsync(Expenses(1), Associations((1, "1000001")), Pull(1), CancellationToken.None);
+
+        (await store.GetLatestPullAsync([41, 43], CancellationToken.None)).Should().BeNull();
+        (await store.GetLatestPullAsync([], CancellationToken.None)).Should().BeNull();
+        (await store.GetLatestPullAsync([41, 42], CancellationToken.None))!.AssociationsAppWriteId.Should().Be(42);
+    }
+
+    [Fact]
+    public async Task ReadBuiltAt_returns_when_the_latest_build_ran()
+    {
+        await fixture.ClearDataTablesAsync();
+        await ExecuteAsync("DELETE FROM [data].[AutoAssociationBuilds];");
+        (await Store().ReadBuiltAtAsync(CancellationToken.None)).Should().BeNull();
+
+        await ExecuteAsync(
+            """
+            INSERT INTO [data].[AutoAssociationBuilds] ([CycleStart], [CycleEnd], [BuiltAt], [SummaryRows], [AssociationRows], [ExcludedProjects], [Misclassified204Rows])
+            VALUES ('2025-10-01', '2026-09-30', '2026-12-01T08:00:00', 1, 1, 0, 0),
+                   ('2025-10-01', '2026-09-30', '2026-12-02T09:30:00', 1, 1, 0, 0);
+            """);
+
+        (await Store().ReadBuiltAtAsync(CancellationToken.None))
+            .Should().Be(new DateTimeOffset(2026, 12, 2, 9, 30, 0, TimeSpan.Zero));
     }
 
     private SqlFinalDataStore Store() =>

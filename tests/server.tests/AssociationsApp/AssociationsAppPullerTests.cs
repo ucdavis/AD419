@@ -49,6 +49,103 @@ public sealed class AssociationsAppPullerTests
     }
 
     [Fact]
+    public async Task Pull_splits_locked_expenses_over_the_projects_recorded_with_the_write()
+    {
+        var harness = await Harness.CreateAsync();
+        harness.Write.Under100Projects = """{"GLABC0001":["1000007"]}""";
+        await harness.Db.SaveChangesAsync();
+        // Rebuilt since the write: the current build says 1000005.
+        harness.FinalData.BuiltAt = DateTimeOffset.UtcNow;
+
+        await harness.PullAsync();
+
+        Under100Accessions(harness).Should().Equal("1000007");
+    }
+
+    [Fact]
+    public async Task Pull_refuses_a_write_without_its_projects_when_auto_associations_were_rebuilt_after_it()
+    {
+        var harness = await Harness.CreateAsync();
+        harness.Write.StartedAt = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+        await harness.Db.SaveChangesAsync();
+        harness.FinalData.BuiltAt = new DateTimeOffset(2026, 12, 2, 0, 0, 0, TimeSpan.Zero);
+
+        var act = () => harness.PullAsync();
+
+        (await act.Should().ThrowAsync<AssociationsAppWriteException>()).Which.Message.Should().Contain("rebuilt");
+        harness.FinalData.Saves.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Pull_uses_the_current_build_for_a_write_without_its_projects_made_after_the_build()
+    {
+        var harness = await Harness.CreateAsync();
+        harness.Write.StartedAt = new DateTimeOffset(2026, 12, 2, 0, 0, 0, TimeSpan.Zero);
+        await harness.Db.SaveChangesAsync();
+        harness.FinalData.BuiltAt = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+
+        await harness.PullAsync();
+
+        Under100Accessions(harness).Should().Equal("1000005");
+    }
+
+    [Fact]
+    public async Task Pull_shortens_a_long_name_and_email_as_the_write_does()
+    {
+        var harness = await Harness.CreateAsync();
+        var user = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim("name", new string('n', 300)), new Claim("preferred_username", new string('e', 400))],
+            "Test"));
+
+        var pull = await harness.Puller.PullAsync(harness.Run, user, () => Task.CompletedTask, CancellationToken.None);
+
+        pull.ByName.Should().HaveLength(200);
+        pull.ByEmail.Should().HaveLength(320);
+    }
+
+    [Fact]
+    public async Task Pull_runs_after_save_once_the_copy_is_saved_and_while_holding_the_lock()
+    {
+        var writeLock = new AssociationsAppWriteLock();
+        var harness = await Harness.CreateAsync(writeLock: writeLock);
+        var lockHeld = false;
+        var copySaved = false;
+
+        await harness.Puller.PullAsync(
+            harness.Run,
+            User,
+            () =>
+            {
+                lockHeld = !writeLock.TryEnter();
+                copySaved = harness.FinalData.Saves.Count == 1;
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        lockHeld.Should().BeTrue();
+        copySaved.Should().BeTrue();
+        writeLock.TryEnter().Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task GetLatestPull_returns_only_a_pull_of_this_runs_writes()
+    {
+        var harness = await Harness.CreateAsync();
+        harness.FinalData.Latest = new FinalPull { AssociationsAppWriteId = harness.Write.Id + 100, FiscalYear = 2025 };
+
+        (await harness.Puller.GetLatestPullAsync(harness.Run, CancellationToken.None)).Should().BeNull();
+
+        harness.FinalData.Latest = new FinalPull { AssociationsAppWriteId = harness.Write.Id, FiscalYear = 2026 };
+        (await harness.Puller.GetLatestPullAsync(harness.Run, CancellationToken.None)).Should().BeSameAs(harness.FinalData.Latest);
+    }
+
+    private static List<string> Under100Accessions(Harness harness) =>
+        harness.FinalData.Saves[0].Associations.Rows.Cast<DataRow>()
+            .Where(row => (string)row["Source"] == FinalPullCalculator.SourceUnder100)
+            .Select(row => (string)row["Accession"])
+            .ToList();
+
+    [Fact]
     public async Task Pull_fails_without_a_write()
     {
         var harness = await Harness.CreateAsync(withWrite: false);
@@ -232,6 +329,6 @@ public sealed class AssociationsAppPullerTests
             };
         }
 
-        public Task<FinalPull> PullAsync() => Puller.PullAsync(Run, User, CancellationToken.None);
+        public Task<FinalPull> PullAsync() => Puller.PullAsync(Run, User, () => Task.CompletedTask, CancellationToken.None);
     }
 }

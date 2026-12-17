@@ -215,6 +215,55 @@ public sealed class FinalPullCalculatorTests
     }
 
     [Fact]
+    public void CheckComplete_fails_when_an_fte_only_expense_has_no_fte_associated()
+    {
+        var expenses = Expenses((1, "ABCD", "P1", 0.00m, 1.0000m, 0, 1));
+        var final = FinalPullCalculator.BuildFinalAssociations(expenses, Associations((1, "ABCD", "1000001", 0, 0)), NoUnder100);
+
+        var act = () => FinalPullCalculator.CheckComplete(expenses, final);
+
+        act.Should().Throw<AssociationsAppWriteException>().Which.Message.Should().ContainAll("FTE", "ExpenseIDs: 1.");
+    }
+
+    [Fact]
+    public void CheckComplete_fails_when_part_of_the_fte_is_associated()
+    {
+        var expenses = Expenses((1, "ABCD", "P1", 100.00m, 1.0000m, 0, 1));
+        var final = FinalPullCalculator.BuildFinalAssociations(expenses, Associations((1, "ABCD", "1000001", 100, 0.1)), NoUnder100);
+
+        var act = () => FinalPullCalculator.CheckComplete(expenses, final);
+
+        act.Should().Throw<AssociationsAppWriteException>().Which.Message.Should().ContainAll("FTE", "ExpenseIDs: 1.");
+    }
+
+    [Fact]
+    public void CheckComplete_allows_fte_shares_that_round()
+    {
+        var expenses = Expenses((1, "ABCD", "P1", 30.00m, 1.0000m, 0, 1));
+        var final = FinalPullCalculator.BuildFinalAssociations(
+            expenses,
+            Associations((1, "ABCD", "1000001", 10, 0.3333), (1, "ABCD", "1000002", 10, 0.3333), (1, "ABCD", "1000003", 10, 0.3333)),
+            NoUnder100);
+
+        var act = () => FinalPullCalculator.CheckComplete(expenses, final);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void BuildFinalAssociations_keeps_every_accession_when_ae_project_numbers_differ_by_trailing_space()
+    {
+        // SQL compares 'GL1' and 'GL1 ' as equal, so the write locked GL1's
+        // rows against both projects.
+        var expenses = Expenses((7, "WXYZ", "GL1", 10.00m, 0m, 0, 0));
+
+        var result = FinalPullCalculator.BuildFinalAssociations(
+            expenses, Associations(), Under100(("GL1", ["1000001"]), ("GL1 ", ["1000002"])));
+
+        Rows(result).Select(row => row.Accession).Should().Equal("1000001", "1000002");
+    }
+
+    [Fact]
     public void CheckComplete_fails_for_a_partial_association()
     {
         var expenses = Expenses((5, "ABCD", "P1", 10.00m, 0m, 0, 1));

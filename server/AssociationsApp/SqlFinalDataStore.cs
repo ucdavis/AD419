@@ -106,8 +106,26 @@ public sealed class SqlFinalDataStore(DataDbContext db, IConfiguration configura
         }
     }
 
-    public async Task<FinalPull?> GetLatestPullAsync(CancellationToken cancellationToken)
+    public async Task<DateTimeOffset?> ReadBuiltAtAsync(CancellationToken cancellationToken)
     {
+        await using var connection = await OpenAsync(cancellationToken);
+        // BuiltAt is stored as UTC (SYSUTCDATETIME).
+        return await connection.QuerySingleOrDefaultAsync<DateTimeOffset?>(Command(
+            """
+            SELECT TOP (1) TODATETIMEOFFSET([BuiltAt], 0)
+            FROM [data].[AutoAssociationBuilds]
+            ORDER BY [BuildId] DESC;
+            """,
+            cancellationToken));
+    }
+
+    public async Task<FinalPull?> GetLatestPullAsync(IReadOnlyCollection<int> writeIds, CancellationToken cancellationToken)
+    {
+        if (writeIds.Count == 0)
+        {
+            return null;
+        }
+
         await using var connection = await OpenAsync(cancellationToken);
         return await connection.QuerySingleOrDefaultAsync<FinalPull>(Command(
             """
@@ -116,9 +134,11 @@ public sealed class SqlFinalDataStore(DataDbContext db, IConfiguration configura
                 [ExpenseRows], [AssociationRows], [ExpenseTotal], [ExpenseFteTotal], [AssociationTotal], [AssociationFteTotal],
                 [Under100ProjectCount], [Under100AssociationRows], [Under100Total]
             FROM [data].[FinalPulls]
+            WHERE [AssociationsAppWriteId] IN @WriteIds
             ORDER BY [PullId] DESC;
             """,
-            cancellationToken));
+            cancellationToken,
+            new { WriteIds = writeIds }));
     }
 
     private static async Task BulkCopyAsync(

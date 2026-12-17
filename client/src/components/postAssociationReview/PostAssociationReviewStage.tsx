@@ -47,7 +47,8 @@ export function PostAssociationReviewStage({ snapshot }: { snapshot: WorkflowSna
         stage?.status === 'Complete' ? null : (
           <button
             className="btn btn-primary"
-            disabled={continueMutation.isPending}
+            // The server refuses too: the final report needs this cycle's pull.
+            disabled={continueMutation.isPending || !pull}
             onClick={() => continueMutation.mutate()}
             type="button"
           >

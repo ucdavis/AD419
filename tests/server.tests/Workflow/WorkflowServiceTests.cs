@@ -839,6 +839,40 @@ public class WorkflowServiceTests
     }
 
     [Fact]
+    public async Task Manual_associations_is_saved_complete_even_if_the_request_is_cancelled_after_the_pull()
+    {
+        await using var db = TestDbContextFactory.CreateInMemory();
+        await using var dataDb = TestDbContextFactory.CreateDataInMemory();
+        using var cancellation = new CancellationTokenSource();
+        var puller = new FakeAssociationsAppPuller { BeforeStageSave = cancellation.Cancel };
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), new FakeAssociationsAppWriter(), puller);
+        await CompleteThrough(service, WorkflowStageIds.AutoAssociations);
+
+        await service.SetStageStatusAsync(WorkflowStageIds.ManualAssociations, WorkflowStageStatus.Complete, User, cancellation.Token);
+
+        var states = await db.WorkflowStageStates.AsNoTracking().ToListAsync();
+        states.Single(s => s.StageId == WorkflowStageIds.ManualAssociations).Status.Should().Be(WorkflowStageStatus.Complete);
+        states.Single(s => s.StageId == WorkflowStageIds.PostAssociationReview).Status.Should().Be(WorkflowStageStatus.InProgress);
+    }
+
+    [Fact]
+    public async Task Post_association_review_cannot_complete_without_a_pull_for_this_cycle()
+    {
+        await using var db = TestDbContextFactory.CreateInMemory();
+        await using var dataDb = TestDbContextFactory.CreateDataInMemory();
+        var puller = new FakeAssociationsAppPuller();
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), new FakeAssociationsAppWriter(), puller);
+        await CompleteThrough(service, WorkflowStageIds.ManualAssociations);
+        puller.LatestByRun.Clear();
+
+        var result = await service.SetStageStatusAsync(WorkflowStageIds.PostAssociationReview, WorkflowStageStatus.Complete, User, CancellationToken.None);
+
+        result.Should().BeNull();
+        (await db.WorkflowStageStates.AsNoTracking().SingleAsync(s => s.StageId == WorkflowStageIds.PostAssociationReview))
+            .Status.Should().Be(WorkflowStageStatus.InProgress);
+    }
+
+    [Fact]
     public async Task A_failed_pull_leaves_manual_associations_in_progress()
     {
         await using var db = TestDbContextFactory.CreateInMemory();

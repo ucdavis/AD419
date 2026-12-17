@@ -138,16 +138,23 @@ public sealed class WorkflowService(
                 // The finished data is copied here for the final report. A
                 // failing pull throws before the stage state is saved, so the
                 // stage stays open and Post-Association Review stays locked.
-                await associationsAppPuller.PullAsync(run, user, cancellationToken);
+                // Once the copy is saved the stage is saved too, inside the
+                // pull's lock so a Reset cannot slip in between, and whatever
+                // happens to the request, so the two never disagree.
+                await associationsAppPuller.PullAsync(
+                    run,
+                    user,
+                    async () =>
+                    {
+                        CompleteAndStartNext(states, state, definition, user, now);
+                        Touch(run, user, now);
+                        await dbContext.SaveChangesAsync(CancellationToken.None);
+                    },
+                    cancellationToken);
+                return CreateSnapshot(run);
             }
 
-            CompleteStage(state, user, now);
-            var next = WorkflowStages.All.FirstOrDefault(stage =>
-                stage.IsRequired && stage.Number > definition.Number);
-            if (next is not null && states[next.Id].Status == WorkflowStageStatus.NotStarted)
-            {
-                StartStage(states[next.Id], user, now);
-            }
+            CompleteAndStartNext(states, state, definition, user, now);
 
             if (definition.Id == WorkflowStageIds.ExpenseReview)
             {
@@ -323,6 +330,22 @@ public sealed class WorkflowService(
     private static bool IsValidTransitionStatus(string status) =>
         status is WorkflowStageStatus.InProgress or WorkflowStageStatus.Complete;
 
+    private static void CompleteAndStartNext(
+        IReadOnlyDictionary<string, WorkflowStageState> states,
+        WorkflowStageState state,
+        WorkflowStageDefinition definition,
+        ClaimsPrincipal user,
+        DateTimeOffset now)
+    {
+        CompleteStage(state, user, now);
+        var next = WorkflowStages.All.FirstOrDefault(stage =>
+            stage.IsRequired && stage.Number > definition.Number);
+        if (next is not null && states[next.Id].Status == WorkflowStageStatus.NotStarted)
+        {
+            StartStage(states[next.Id], user, now);
+        }
+    }
+
     private async Task<bool> CanCompleteStageAsync(
         string stageId,
         WorkflowRun run,
@@ -357,6 +380,10 @@ public sealed class WorkflowService(
                     new FiscalYearCycle(run.FiscalYear, run.CycleStart, run.CycleEnd),
                     cancellationToken);
                 return !hasBlockingJobCode;
+            case WorkflowStageIds.PostAssociationReview:
+                // The final report is built from the pull, so there must be
+                // one made against this cycle's data.
+                return await associationsAppPuller.GetLatestPullAsync(run, cancellationToken) is not null;
             case WorkflowStageIds.OrgRReview:
                 // Only departments classified as included in this cycle's
                 // report count, matching the seed and the OrgR Review grid.

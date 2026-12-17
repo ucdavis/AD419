@@ -14,6 +14,7 @@ public sealed class AssociationsAppWriter(
     AppDbContext appDb,
     IAssociationsAppSource source,
     IAssociationsAppStore store,
+    IFinalDataStore finalData,
     AssociationsAppWriteLock writeLock,
     ILogger<AssociationsAppWriter> logger) : IAssociationsAppWriter
 {
@@ -111,6 +112,7 @@ public sealed class AssociationsAppWriter(
         // database and its tables are there.
         var columns = await store.GetTargetColumnsAsync(cancellationToken);
         var rows = await source.ReadAsync(fiscalYear, cancellationToken);
+        write.Under100Projects = JsonSerializer.Serialize(await finalData.ReadUnder100ProjectsAsync(cancellationToken));
         write.SourceExpenseTotal = Sum(rows[AssociationsAppTables.Expenses], "Expenses");
         write.SourceExpenseFteTotal = Sum(rows[AssociationsAppTables.Expenses], "FTE");
         write.SourceAssociationTotal = Sum(rows[AssociationsAppTables.Associations], "Expenses");
@@ -253,7 +255,7 @@ public sealed class AssociationsAppWriter(
         await appDb.SaveChangesAsync(CancellationToken.None);
     }
 
-    private static string? Truncate(string? value, int maxLength)
+    internal static string? Truncate(string? value, int maxLength)
     {
         if (string.IsNullOrEmpty(value) || value.Length <= maxLength)
         {

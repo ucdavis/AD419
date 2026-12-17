@@ -9,6 +9,9 @@ internal sealed class FakeFinalDataStore : IFinalDataStore
     public List<(DataTable Expenses, DataTable Associations, FinalPull Pull)> Saves { get; } = [];
     public FinalPull? Latest { get; set; }
     public Exception? SaveFailure { get; set; }
+    public DateTimeOffset? BuiltAt { get; set; }
+
+    public Task<DateTimeOffset?> ReadBuiltAtAsync(CancellationToken cancellationToken) => Task.FromResult(BuiltAt);
 
     public Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> ReadUnder100ProjectsAsync(CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<string>>>(Under100);
@@ -25,5 +28,6 @@ internal sealed class FakeFinalDataStore : IFinalDataStore
         return Task.CompletedTask;
     }
 
-    public Task<FinalPull?> GetLatestPullAsync(CancellationToken cancellationToken) => Task.FromResult(Latest);
+    public Task<FinalPull?> GetLatestPullAsync(IReadOnlyCollection<int> writeIds, CancellationToken cancellationToken) =>
+        Task.FromResult(Latest is not null && writeIds.Contains(Latest.AssociationsAppWriteId) ? Latest : null);
 }

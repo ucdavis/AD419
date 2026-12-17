@@ -22,6 +22,10 @@ public static class FinalPullCalculator
     // Auto-association shares keep 4 decimals while the expense is rounded to
     // cents, and donbot stores associations as float.
     private const decimal Tolerance = 0.01m;
+
+    // FTE shares are kept to 4 decimals, so a few shares can round away a
+    // few ten-thousandths.
+    private const decimal FteTolerance = 0.001m;
     private const int ListedIds = 10;
 
     /// <summary>
@@ -143,10 +147,12 @@ public static class FinalPullCalculator
     public static void CheckComplete(DataTable expenses, DataTable finalAssociations)
     {
         var sums = new Dictionary<int, decimal>();
+        var fteSums = new Dictionary<int, decimal>();
         foreach (DataRow row in finalAssociations.Rows)
         {
             var id = Id(row);
             sums[id] = sums.GetValueOrDefault(id) + Decimal(row["Expenses"]);
+            fteSums[id] = fteSums.GetValueOrDefault(id) + Decimal(row["FTE"]);
         }
 
         var expenseIds = expenses.Rows.Cast<DataRow>().Select(Id).ToHashSet();
@@ -186,6 +192,17 @@ public static class FinalPullCalculator
                 $"{Count(partial.Count)} expenses are not associated in full (their associations differ from the expense " +
                 $"by more than $0.01). ExpenseIDs: {Ids(partial)}.");
         }
+
+        var partialFte = expenses.Rows.Cast<DataRow>()
+            .Where(row => Math.Abs(fteSums.GetValueOrDefault(Id(row)) - Decimal(row["FTE"])) > FteTolerance)
+            .Select(Id)
+            .ToList();
+        if (partialFte.Count > 0)
+        {
+            throw new AssociationsAppWriteException(
+                $"{Count(partialFte.Count)} expenses are not associated in full by FTE (their associations differ from the " +
+                $"expense by more than 0.001 FTE). ExpenseIDs: {Ids(partialFte)}.");
+        }
     }
 
     public static bool IsLocked(DataRow row) => Flag(row["isAssociated"]) == 0 && Flag(row["isAssociable"]) == 0;
@@ -202,10 +219,13 @@ public static class FinalPullCalculator
         IReadOnlyDictionary<string, IReadOnlyList<string>> under100ByAeProject)
     {
         var lookup = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+        // AE project numbers that differ only in spacing are one project, as
+        // SQL compares them, so their accessions are merged.
         foreach (var (project, accessions) in under100ByAeProject)
         {
-            lookup[project.Trim()] = accessions
-                .Select(accession => accession.Trim())
+            var key = project.Trim();
+            lookup[key] = lookup.GetValueOrDefault(key, [])
+                .Concat(accessions.Select(accession => accession.Trim()))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Order(StringComparer.Ordinal)
                 .ToList();

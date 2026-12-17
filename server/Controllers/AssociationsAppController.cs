@@ -15,17 +15,18 @@ namespace Server.Controllers;
 public sealed class AssociationsAppController(
     IWorkflowService workflowService,
     IAssociationsAppWriter writer,
-    IFinalDataStore finalData,
+    IAssociationsAppPuller puller,
     AppDbContext appDb) : ApiControllerBase
 {
     /// <summary>
     /// The copy pulled from the Associations app when Manual Associations was
-    /// completed, or no content before the first pull.
+    /// completed, or no content before this cycle's first pull.
     /// </summary>
     [HttpGet("pull")]
     public async Task<ActionResult<FinalPullDto>> Pull(CancellationToken cancellationToken)
     {
-        var pull = await finalData.GetLatestPullAsync(cancellationToken);
+        var run = await workflowService.GetOrCreateCurrentRunAsync(User, cancellationToken);
+        var pull = await puller.GetLatestPullAsync(run, cancellationToken);
         if (pull is null)
         {
             return NoContent();

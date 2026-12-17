@@ -114,6 +114,9 @@ namespace server.core.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("nvarchar(2000)");
 
+                    b.Property<string>("Under100Projects")
+                        .HasColumnType("nvarchar(max)");
+
                     b.Property<int>("WorkflowRunId")
                         .HasColumnType("int");
 

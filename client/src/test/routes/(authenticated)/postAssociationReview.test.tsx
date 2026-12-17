@@ -102,6 +102,9 @@ describe('Post-Association Review stage', () => {
           'Nothing has been pulled from AD419 Next yet. Completing Manual Associations pulls it.'
         )
       ).toBeInTheDocument();
+      // The final report is built from the pull, so there is nothing to
+      // continue with.
+      expect(screen.getByRole('button', { name: 'Continue to Final Reports' })).toBeDisabled();
     } finally {
       cleanup();
     }

@@ -140,10 +140,11 @@ public class AssociationsAppControllerTests
     {
         await using var harness = await Harness.CreateAsync(WorkflowStageIds.AutoAssociations);
         var completedAt = new DateTimeOffset(2026, 12, 16, 23, 2, 0, TimeSpan.Zero);
-        var write = new AssociationsAppWrite { WorkflowRunId = 1, Succeeded = true, CompletedAt = completedAt };
+        var run = await harness.Db.WorkflowRuns.SingleAsync();
+        var write = new AssociationsAppWrite { WorkflowRunId = run.Id, Succeeded = true, CompletedAt = completedAt };
         harness.Db.AssociationsAppWrites.Add(write);
         await harness.Db.SaveChangesAsync();
-        harness.FinalData.Latest = new FinalPull
+        harness.Puller.LatestByRun[run.Id] = new FinalPull
         {
             PulledAt = new DateTimeOffset(2026, 12, 17, 22, 14, 0, TimeSpan.Zero),
             ByName = "Shannon Taylor",
@@ -174,7 +175,7 @@ public class AssociationsAppControllerTests
         public required AppDbContext Db { get; init; }
         public required DataDbContext DataDb { get; init; }
         public required FakeAssociationsAppWriter Writer { get; init; }
-        public required FakeFinalDataStore FinalData { get; init; }
+        public required FakeAssociationsAppPuller Puller { get; init; }
         public required AssociationsAppController Controller { get; init; }
 
         public static async Task<Harness> CreateAsync(string completedThrough)
@@ -182,7 +183,8 @@ public class AssociationsAppControllerTests
             var db = TestDbContextFactory.CreateInMemory();
             var dataDb = TestDbContextFactory.CreateDataInMemory();
             var writer = new FakeAssociationsAppWriter();
-            var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), writer, new Server.Tests.AssociationsApp.FakeAssociationsAppPuller());
+            var puller = new FakeAssociationsAppPuller();
+            var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), writer, puller);
             foreach (var stage in WorkflowStages.All.Where(stage => stage.IsRequired))
             {
                 await service.SetStageStatusAsync(stage.Id, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -192,12 +194,11 @@ public class AssociationsAppControllerTests
                 }
             }
 
-            var finalData = new FakeFinalDataStore();
-            var controller = new AssociationsAppController(service, writer, finalData, db)
+            var controller = new AssociationsAppController(service, writer, puller, db)
             {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = User } },
             };
-            return new Harness { Db = db, DataDb = dataDb, Writer = writer, FinalData = finalData, Controller = controller };
+            return new Harness { Db = db, DataDb = dataDb, Writer = writer, Puller = puller, Controller = controller };
         }
 
         public async ValueTask DisposeAsync()

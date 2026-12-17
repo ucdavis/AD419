@@ -16,11 +16,13 @@ associations back must use that view to match them to `data.ExpenseSummary`.
 Completing Manual Associations reads `AllAE_Expenses`, `Associations` and
 `CurrentFiscalYear` back. The pull refuses unless the year is this cycle's and
 the expenses (count, dollars and FTE) still match the last successful write,
-and unless every expense that should be associated is, in full. It then adds
-associations for the expenses on projects under $100, which the write sends
-locked (isAssociated 0, isAssociable 0) with their projects left out, and
-replaces `data.FinalExpenses`, `data.FinalAssociations` and `data.FinalPulls`
-in the data database for the final report. ExpenseIDs there are donbot's
+and unless every expense that should be associated is, in full, in dollars
+and FTE. It then adds associations for the expenses on projects under $100,
+which the write sends locked (isAssociated 0, isAssociable 0) with their
+projects left out. Each write records those projects, so the pull splits the
+locked expenses over the same ones even if auto-associations were rebuilt
+since. It then replaces `data.FinalExpenses`, `data.FinalAssociations` and
+`data.FinalPulls` in the data database for the final report. ExpenseIDs there are donbot's
 group ids. The read needs no access beyond what the write already has.
 
 Nothing in this folder is deployed. There is no pipeline to donbot.
