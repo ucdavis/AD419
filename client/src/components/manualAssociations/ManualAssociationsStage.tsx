@@ -5,6 +5,7 @@ import { SectionPanel } from '@/components/SectionPanel.tsx';
 import {
   ASSOCIATIONS_APP_STATUS_KEY,
   associationsAppStatusQueryOptions,
+  FINAL_PULL_KEY,
   confirmationRequiredCount,
   resetAssociationsApp,
 } from '@/queries/associationsApp.ts';
@@ -36,9 +37,11 @@ export function ManualAssociationsStage({ snapshot }: { snapshot: WorkflowSnapsh
   const [resetCount, setResetCount] = useState<number | null>(null);
 
   const continueMutation = useMutation({
+    // Completing the stage also pulls the finished associations back.
     mutationFn: () => updateWorkflowStageStatus('manual-associations', 'Complete'),
     onSuccess: (updatedSnapshot) => {
       queryClient.setQueryData(WORKFLOW_SNAPSHOT_KEY, updatedSnapshot);
+      void queryClient.invalidateQueries({ queryKey: FINAL_PULL_KEY });
       void navigate({
         params: { stageId: updatedSnapshot.currentStageId },
         to: '/workflow/$stageId',
@@ -87,7 +90,7 @@ export function ManualAssociationsStage({ snapshot }: { snapshot: WorkflowSnapsh
             type="button"
           >
             {continueMutation.isPending
-              ? 'Continuing...'
+              ? 'Pulling associations...'
               : nextStage
                 ? `Continue to ${nextStage.title}`
                 : 'Complete Workflow'}
@@ -107,6 +110,13 @@ export function ManualAssociationsStage({ snapshot }: { snapshot: WorkflowSnapsh
             Open AD419 Next
           </a>
         </p>
+
+        {isComplete ? null : (
+          <p className="text-sm">
+            Continuing copies the finished associations from AD419 Next into this app for the final
+            report. It takes about a minute.
+          </p>
+        )}
 
         {associationsApp?.lastWrite ? (
           <AssociationsAppWriteSummary write={associationsApp.lastWrite} />

@@ -33,6 +33,35 @@ export const associationsAppStatusQueryOptions = () =>
     queryKey: ASSOCIATIONS_APP_STATUS_KEY,
   });
 
+// The copy pulled from the Associations app when Manual Associations was
+// completed, for the final report.
+export interface FinalPull {
+  associationFteTotal: number;
+  associationRows: number;
+  associationTotal: number;
+  byName: string | null;
+  expenseFteTotal: number;
+  expenseRows: number;
+  expenseTotal: number;
+  fiscalYear: number;
+  pulledAt: string;
+  under100AssociationRows: number;
+  under100ProjectCount: number;
+  under100Total: number;
+  // When the write the expenses were checked against finished.
+  writeCompletedAt: string | null;
+}
+
+export const FINAL_PULL_KEY = ['associations-app', 'pull'] as const;
+
+// null until the first pull.
+export const finalPullQueryOptions = () =>
+  queryOptions({
+    queryFn: async ({ signal }) =>
+      (await fetchJson<FinalPull | undefined>('/api/associationsapp/pull', {}, signal)) ?? null,
+    queryKey: FINAL_PULL_KEY,
+  });
+
 export function resetAssociationsApp(discardManualAssociations: boolean) {
   return fetchJson<AssociationsAppStatus>('/api/associationsapp/reset', {
     body: JSON.stringify({ discardManualAssociations }),

@@ -11,6 +11,7 @@ import { ExpenseReviewStage } from '@/components/expenseReview/ExpenseReviewStag
 import { ManualAssociationsStage } from '@/components/manualAssociations/ManualAssociationsStage.tsx';
 import { parseExpenseReviewSearch } from '@/components/expenseReview/expenseReviewSearch.ts';
 import { OrgRReviewStage } from '@/components/orgrReview/OrgRReviewStage.tsx';
+import { PostAssociationReviewStage } from '@/components/postAssociationReview/PostAssociationReviewStage.tsx';
 import { ProjectIdentificationStage } from '@/components/ProjectIdentificationStage.tsx';
 import { SectionPanel } from '@/components/SectionPanel.tsx';
 import { StationSpecialistImportStage } from '@/components/stationSpecialistImport/StationSpecialistImportStage.tsx';
@@ -126,6 +127,8 @@ function WorkflowStageRoute() {
           <AutoAssociationsStage status={stage.status} />
         ) : workflowStageId === 'manual-associations' ? (
           <ManualAssociationsStage snapshot={snapshot} />
+        ) : workflowStageId === 'post-association-review' ? (
+          <PostAssociationReviewStage snapshot={snapshot} />
         ) : (
           <PlaceholderWorkflowStage
             snapshot={snapshot}
