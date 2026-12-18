@@ -64,6 +64,16 @@ export interface UnplacedValue {
   value: number;
 }
 
+// A Field Station or CE Specialist upload value for an accession that is not
+// on the cycle's project list. It is left out of the final report.
+export interface OffListUpload {
+  accessionNumber: string;
+  kind: AmountKind;
+  sfn: string;
+  upload: string;
+  value: number;
+}
+
 // One column of a NIFA sheet. isEmpty marks an n/a or blank sub-column,
 // which is always empty.
 export interface FinalReportSheetColumn {
@@ -96,6 +106,7 @@ export interface FinalReport {
   final: FinalReportProject[];
   initial: FinalReportProject[];
   netCredits: NetCredit[];
+  notOnProjectList: OffListUpload[];
   nrs: FinalReportSheet;
   pools: DeansOfficePool[];
   proration: FinalReportProject[];

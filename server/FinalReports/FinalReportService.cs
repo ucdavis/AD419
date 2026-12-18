@@ -28,13 +28,16 @@ public sealed class FinalReportService(
         await using var connection = await OpenAsync(cancellationToken);
 
         // Projects is at NIFA x AE grain, so collapse to one row per accession.
+        // A 204 project is one whose effective SFN is 204: Projects.Sfn carries
+        // Project Identification's SFN override, and the imported Is204 flag
+        // does not, as in v_TransactionInclusion.
         var projects = (await connection.QueryAsync<ProjectRow>(Command(
             """
             SELECT
                 [AccessionNumber],
                 MIN([NifaProjectNumber]) AS [ProjectNumber],
                 MAX([ProjectDirector]) AS [ProjectDirector],
-                CAST(MAX(CAST([Is204] AS INT)) AS BIT) AS [Is204]
+                CAST(MAX(CASE WHEN [Sfn] = '204' THEN 1 ELSE 0 END) AS BIT) AS [Is204]
             FROM [data].[Projects]
             GROUP BY [AccessionNumber]
             """, cancellationToken)))

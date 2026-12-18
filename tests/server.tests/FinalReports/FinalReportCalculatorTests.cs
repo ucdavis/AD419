@@ -209,6 +209,25 @@ public sealed class FinalReportCalculatorTests
     }
 
     [Fact]
+    public void An_upload_for_a_project_not_on_the_list_is_left_out_and_listed()
+    {
+        var report = Calculate(
+            fieldStation: [Exp("1000001", "22F", 100m), Exp("9999999", "22F", 1500.4m)],
+            ce: [Exp(" 9999999 ", "220", 1000m), Fte("9999999", "241", 0.25m)]);
+
+        report.Final.Select(row => row.AccessionNumber).Should().Equal("1000001", "1000002");
+        report.Columns.Select(column => column.Key).Should().Equal("Expenses:22F");
+        report.NotOnProjectList.Should().BeEquivalentTo(
+            new[]
+            {
+                new OffListUploadDto("9999999", "CE Specialists", "Expenses", "220", 1000m),
+                new OffListUploadDto("9999999", "CE Specialists", "Fte", "241", 0.3m),
+                new OffListUploadDto("9999999", "Field Station", "Expenses", "22F", 1500m),
+            },
+            options => options.WithStrictOrdering());
+    }
+
+    [Fact]
     public void Final_rounds_dollars_whole_and_fte_to_one_decimal_away_from_zero()
     {
         var report = Calculate(

@@ -81,6 +81,33 @@ public sealed class FinalReportServiceSqlIntegrationTests(SqlServerDataDbFixture
         report.Unplaced.Should().ContainSingle().Which.Sfn.Should().Be("XYZ");
     }
 
+    [Fact]
+    public async Task A_project_is_204_by_its_effective_sfn_not_the_imported_flag()
+    {
+        // Project Identification's SFN override lands in Projects.Sfn; the
+        // imported Is204 flag does not follow it.
+        await fixture.ClearDataTablesAsync();
+        await ExecuteAsync(
+            """
+            INSERT INTO [data].[Projects] ([AccessionNumber], [NifaProjectNumber], [Is204], [Sfn]) VALUES
+                ('1000001', 'CA-D-ABC-0001-CG', 0, '204'),
+                ('1000002', 'CA-D-ABC-0002-H', 1, '201');
+            INSERT INTO [data].[ad419_CESpecialists]
+                ([DeptLevelOrg], [ProjectAccessionNum], [PercentCeEffort], [FullAnnualPayRate], [FTE], [Exp SFN], [FTE SFN]) VALUES
+                ('AABC', '1000001', 1, 300, 0, '204', '241'),
+                ('AABC', '1000002', 1, 100, 0, '220', '241');
+            """);
+
+        var report = await Service().GetReportAsync(PulledAt, CancellationToken.None);
+
+        var final = report.Final.ToDictionary(row => row.AccessionNumber);
+        final["1000001"].Is204.Should().BeTrue();
+        final["1000002"].Is204.Should().BeFalse();
+        report.Reeport.Rows.Select(row => row.AccessionNumber).Should().Equal("1000001");
+        report.Nrs.Rows.Select(row => row.AccessionNumber).Should().Equal("1000002");
+        report.Unplaced.Should().BeEmpty();
+    }
+
     private FinalReportService Service() =>
         new(fixture.CreateDataDbContext(), new ConfigurationBuilder().Build());
 

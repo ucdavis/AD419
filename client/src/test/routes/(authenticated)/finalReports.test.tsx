@@ -113,6 +113,7 @@ const report: FinalReport = {
       sfn: '202',
     },
   ],
+  notOnProjectList: [],
   nrs: {
     columns: [
       {
@@ -299,6 +300,7 @@ describe('Final Reports stage', () => {
   it('shows the dean’s office pools and flags one no project could take', async () => {
     mockApi(report);
     const user = userEvent.setup();
+    const csv = captureCsv();
     const { cleanup } = renderRoute({ initialPath: '/workflow/final-reports' });
 
     try {
@@ -310,6 +312,53 @@ describe('Final Reports stage', () => {
       );
       const share = screen.getAllByRole('row', { name: /CA-D-ABC-0001-H/ })[0];
       expect(share).toHaveTextContent('$57.14');
+
+      // Pro-rated is what was spread: nothing, for the pool with no project.
+      await user.click(screen.getAllByRole('button', { name: 'Export' })[0]);
+      const lines = (await csv.text()).trim().split(/\r?\n/);
+      expect(lines[0]).toBe('Kind,SFN,Label,Associated,Pro-rated');
+      expect(lines).toContain('Expenses,209,,0,0');
+    } finally {
+      csv.restore();
+      cleanup();
+    }
+  });
+
+  it('leaves out upload values for projects not on the project list and says so', async () => {
+    mockApi({
+      ...report,
+      notOnProjectList: [
+        {
+          accessionNumber: '9999999',
+          kind: 'Expenses',
+          sfn: '22F',
+          upload: 'Field Station',
+          value: 1500,
+        },
+        {
+          accessionNumber: '9999999',
+          kind: 'Fte',
+          sfn: '241',
+          upload: 'CE Specialists',
+          value: 0.3,
+        },
+      ],
+      unplaced: [],
+    });
+    const user = userEvent.setup();
+    const { cleanup } = renderRoute({ initialPath: '/workflow/final-reports' });
+    const warning =
+      '2 upload values are for projects that are not on this cycle’s project list, so they are left out: 9999999 Field Station 22F $1,500, 9999999 CE Specialists FTE 241 0.3. Fix the upload or the project list.';
+
+    try {
+      await user.click(
+        await screen.findByRole('tab', { name: 'Final reports' })
+      );
+      expect(screen.getByRole('alert')).toHaveTextContent(warning);
+      await user.click(screen.getByRole('tab', { name: 'REEport' }));
+      expect(screen.getByRole('alert')).toHaveTextContent(warning);
+      await user.click(screen.getByRole('tab', { name: 'NRS' }));
+      expect(screen.getByRole('alert')).toHaveTextContent(warning);
     } finally {
       cleanup();
     }

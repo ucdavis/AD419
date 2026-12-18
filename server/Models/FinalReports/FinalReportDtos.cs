@@ -51,6 +51,18 @@ public sealed record UnplacedValueDto(
     decimal Value);
 
 /// <summary>
+/// A Field Station or CE Specialist upload value for an accession that is
+/// not on the cycle's project list. It is left out of the final report.
+/// Value is rounded like a final value.
+/// </summary>
+public sealed record OffListUploadDto(
+    string AccessionNumber,
+    string Upload,
+    string Kind,
+    string Sfn,
+    decimal Value);
+
+/// <summary>
 /// One column of a NIFA sheet. IsEmpty marks an n/a or blank sub-column,
 /// which has no SFNs and is always empty.
 /// </summary>
@@ -88,6 +100,8 @@ public sealed record FinalReportDto(
     IReadOnlyList<ClampedValueDto> Clamped)
 {
     public IReadOnlyList<UnplacedValueDto> Unplaced { get; init; } = [];
+
+    public IReadOnlyList<OffListUploadDto> NotOnProjectList { get; init; } = [];
 
     public FinalReportSheetDto Reeport { get; init; } = FinalReportSheetDto.Empty;
 

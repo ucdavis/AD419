@@ -20,6 +20,9 @@ namespace Server.FinalReports;
 ///    are added as they are and are not part of the proration. Each value is
 ///    rounded (dollars whole, FTE to one decimal) and a value below 0 is
 ///    reported as 0 and listed, so totals are sums of what the report shows.
+///    An upload row for an accession not on the cycle's project list (an
+///    excluded project, or a typo) is left out and listed instead, since it
+///    has no project number or 204 flag to report it under.
 /// </summary>
 public static class FinalReportCalculator
 {
@@ -97,8 +100,16 @@ public static class FinalReportCalculator
         var unrounded = new Amounts();
         unrounded.AddAll(netted);
         unrounded.AddAll(proration);
-        unrounded.AddAll(Sum(inputs.FieldStation));
-        unrounded.AddAll(Sum(inputs.CeSpecialists));
+        var notOnProjectList = new List<OffListUploadDto>();
+        foreach (var (upload, rows) in new[] { ("Field Station", inputs.FieldStation), ("CE Specialists", inputs.CeSpecialists) })
+        {
+            unrounded.AddAll(Sum(rows.Where(row => projects.ContainsKey(row.AccessionNumber.Trim()))));
+            var offList = Sum(rows.Where(row => !projects.ContainsKey(row.AccessionNumber.Trim())));
+            foreach (var ((accession, kind, sfn), value) in offList.All())
+            {
+                notOnProjectList.Add(new OffListUploadDto(accession, upload, kind.ToString(), sfn, Round(kind, value)));
+            }
+        }
 
         var final = new Amounts();
         var clamped = new List<ClampedValueDto>();
@@ -141,7 +152,15 @@ public static class FinalReportCalculator
                 .OrderBy(item => item.ProjectNumber ?? item.AccessionNumber, StringComparer.Ordinal)
                 .ThenBy(item => item.Kind, StringComparer.Ordinal)
                 .ThenBy(item => item.Sfn, StringComparer.Ordinal)
-                .ToList());
+                .ToList())
+        {
+            NotOnProjectList = notOnProjectList
+                .OrderBy(item => item.AccessionNumber, StringComparer.Ordinal)
+                .ThenBy(item => item.Upload, StringComparer.Ordinal)
+                .ThenBy(item => item.Kind, StringComparer.Ordinal)
+                .ThenBy(item => item.Sfn, StringComparer.Ordinal)
+                .ToList(),
+        };
     }
 
     // Nets credits within each OrgR and SFN. Projects below 0 go to 0 and

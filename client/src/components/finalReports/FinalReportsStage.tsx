@@ -247,7 +247,8 @@ const netCreditCsv: CsvColumn<NetCredit>[] = [
 ];
 
 // Associated is what projects carry in the SFN after credits, the basis the
-// dean's office amount is spread over; Pro-rated is that amount.
+// dean's office amount is spread over; Pro-rated is how much of it was
+// spread, 0 when no project has an amount in the SFN.
 const poolColumns: ColumnDef<DeansOfficePool>[] = [
   {
     accessorFn: (row) => (row.kind === 'Fte' ? 'FTE' : 'Dollars'),
@@ -264,7 +265,7 @@ const poolColumns: ColumnDef<DeansOfficePool>[] = [
     meta: numberMeta,
   },
   {
-    accessorKey: 'pool',
+    accessorKey: 'allocated',
     cell: ({ getValue, row }) =>
       formatAmount(row.original.kind, getValue<number>(), 'exact'),
     header: 'Pro-rated',
@@ -277,7 +278,7 @@ const poolCsv: CsvColumn<DeansOfficePool>[] = [
   { header: 'SFN', key: 'sfn' },
   { header: 'Label', key: 'label' },
   { header: 'Associated', key: 'basis' },
-  { header: 'Pro-rated', key: 'pool' },
+  { header: 'Pro-rated', key: 'allocated' },
 ];
 
 const clampedColumns: ColumnDef<ClampedValue>[] = [
@@ -453,15 +454,45 @@ function BelowZeroTab({ report }: { report: FinalReport }) {
   );
 }
 
+// Upload values for accessions not on the cycle's project list. They are
+// left out of Final reports and the NIFA sheets until the upload or the
+// project list is fixed.
+function OffListWarning({ report }: { report: FinalReport }) {
+  const offList = report.notOnProjectList;
+  if (offList.length === 0) {
+    return null;
+  }
+  return (
+    <div className="alert alert-warning" role="alert">
+      <span>
+        {offList.length === 1
+          ? 'One upload value is for a project that is not on this cycle’s project list, so it is'
+          : `${offList.length} upload values are for projects that are not on this cycle’s project list, so they are`}{' '}
+        left out:{' '}
+        {offList
+          .map(
+            (item) =>
+              `${item.accessionNumber} ${item.upload} ${item.kind === 'Fte' ? 'FTE ' : ''}${item.sfn} ${formatAmount(item.kind, item.value, 'rounded')}`
+          )
+          .join(', ')}
+        . Fix the upload or the project list.
+      </span>
+    </div>
+  );
+}
+
 function FinalTab({ report }: { report: FinalReport }) {
   return (
-    <ProjectSfnTable
-      columns={report.columns}
-      filename="final-reports-final.csv"
-      precision="rounded"
-      rows={report.final}
-      title="Final amounts by project and SFN"
-    />
+    <div className="space-y-4">
+      <OffListWarning report={report} />
+      <ProjectSfnTable
+        columns={report.columns}
+        filename="final-reports-final.csv"
+        precision="rounded"
+        rows={report.final}
+        title="Final amounts by project and SFN"
+      />
+    </div>
   );
 }
 
@@ -577,6 +608,7 @@ function SheetTab({
   const unplaced = report.unplaced.filter((item) => item.is204 === is204);
   return (
     <div className="space-y-4">
+      <OffListWarning report={report} />
       {unplaced.length > 0 ? (
         <div className="alert alert-warning" role="alert">
           <span>
@@ -695,6 +727,7 @@ export function FinalReportsStage({
               <SheetTab
                 filename="final-reports-reeport.csv"
                 is204
+                key="reeport"
                 report={report}
                 sheet={report.reeport}
               />
@@ -702,6 +735,7 @@ export function FinalReportsStage({
               <SheetTab
                 filename="final-reports-nrs.csv"
                 is204={false}
+                key="nrs"
                 report={report}
                 sheet={report.nrs}
               />
