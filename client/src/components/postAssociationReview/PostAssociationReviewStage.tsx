@@ -98,7 +98,8 @@ export function PostAssociationReviewStage({ snapshot }: { snapshot: WorkflowSna
               {pull.writeCompletedAt
                 ? `Matches the write of ${new Date(pull.writeCompletedAt).toLocaleString()}. `
                 : ''}
-              Every expense is associated.
+              Every expense is associated except what the dean’s office left
+              unassociated, which Final Reports prorates.
             </p>
           </>
         ) : null}

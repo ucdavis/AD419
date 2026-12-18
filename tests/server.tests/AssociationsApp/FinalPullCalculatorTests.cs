@@ -190,6 +190,56 @@ public sealed class FinalPullCalculatorTests
             .Which.Message.Should().ContainAll("3 expenses that should be associated", "ABCD 2 ($12.00)", "WXYZ 1 ($1.00)");
     }
 
+    [Theory]
+    [InlineData("ADNO")]
+    [InlineData("ACL1")]
+    [InlineData("ACL5")]
+    [InlineData("adno ")]
+    public void CheckComplete_ignores_unassociated_deans_office_expenses(string orgR)
+    {
+        // Dean's office expenses left unassociated are prorated by the final
+        // report, so the pull lets them through.
+        var expenses = Expenses((1, orgR, "P1", 50.00m, 0.5m, 0, 1), (2, "ABCD", "P1", 10.00m, 0m, 0, 1));
+        var final = FinalPullCalculator.BuildFinalAssociations(expenses, Associations((2, "ABCD", "1000001", 10, 0)), NoUnder100);
+
+        var act = () => FinalPullCalculator.CheckComplete(expenses, final);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void CheckComplete_ignores_partly_associated_deans_office_expenses()
+    {
+        var expenses = Expenses((1, "ADNO", "P1", 50.00m, 0.5m, 1, 1));
+        var final = FinalPullCalculator.BuildFinalAssociations(expenses, Associations((1, "ADNO", "1000001", 20, 0.1)), NoUnder100);
+
+        var act = () => FinalPullCalculator.CheckComplete(expenses, final);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void CheckComplete_still_requires_other_orgrs_starting_with_acl_to_be_associated()
+    {
+        var expenses = Expenses((1, "ACL6", "P1", 50.00m, 0m, 0, 1));
+        var final = FinalPullCalculator.BuildFinalAssociations(expenses, Associations(), NoUnder100);
+
+        var act = () => FinalPullCalculator.CheckComplete(expenses, final);
+
+        act.Should().Throw<AssociationsAppWriteException>().Which.Message.Should().Contain("ACL6 1");
+    }
+
+    [Fact]
+    public void CheckComplete_still_fails_for_an_association_with_no_expense_on_a_deans_office_row()
+    {
+        var expenses = Expenses((1, "ADNO", "P1", 50.00m, 0m, 0, 1));
+        var final = FinalPullCalculator.BuildFinalAssociations(expenses, Associations((9, "ADNO", "1000001", 50, 0)), NoUnder100);
+
+        var act = () => FinalPullCalculator.CheckComplete(expenses, final);
+
+        act.Should().Throw<AssociationsAppWriteException>().Which.Message.Should().Contain("have no expense");
+    }
+
     [Fact]
     public void CheckComplete_does_not_require_an_association_for_a_zero_expense()
     {

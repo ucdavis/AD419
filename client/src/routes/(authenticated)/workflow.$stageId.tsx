@@ -8,6 +8,7 @@ import { AutoAssociationsStage } from '@/components/autoAssociations/AutoAssocia
 import { DataClassificationStage } from '@/components/dataClassification/DataClassificationStage.tsx';
 import { DataImportStage } from '@/components/dataImport/DataImportStage.tsx';
 import { ExpenseReviewStage } from '@/components/expenseReview/ExpenseReviewStage.tsx';
+import { FinalReportsStage } from '@/components/finalReports/FinalReportsStage.tsx';
 import { ManualAssociationsStage } from '@/components/manualAssociations/ManualAssociationsStage.tsx';
 import { parseExpenseReviewSearch } from '@/components/expenseReview/expenseReviewSearch.ts';
 import { OrgRReviewStage } from '@/components/orgrReview/OrgRReviewStage.tsx';
@@ -129,6 +130,8 @@ function WorkflowStageRoute() {
           <ManualAssociationsStage snapshot={snapshot} />
         ) : workflowStageId === 'post-association-review' ? (
           <PostAssociationReviewStage snapshot={snapshot} />
+        ) : workflowStageId === 'final-reports' ? (
+          <FinalReportsStage snapshot={snapshot} />
         ) : (
           <PlaceholderWorkflowStage
             snapshot={snapshot}
