@@ -3,7 +3,9 @@
 The ad419 app writes the cycle's projects, expenses and auto-associations to
 the Associations app (AD419 Next) database on CAES-DONBOT when the
 Auto-Associations stage is confirmed, and again when "Reset to
-auto-associations" is used on the Manual Associations stage.
+auto-associations" is used on the Manual Associations stage. Reset also
+reopens Auto-Associations, so the build can be reviewed or rebuilt and then
+confirmed again.
 
 The Associations app has no account, and it saves associations one expense row
 at a time. Expenses that differ only by account are therefore sent as one row,

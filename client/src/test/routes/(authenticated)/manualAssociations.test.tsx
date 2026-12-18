@@ -84,11 +84,13 @@ function mockApi(options: MockOptions = {}) {
         return HttpResponse.text(options.resetError, { status: 409 });
       }
       manualAssociationCount = 0;
-      return HttpResponse.json({
-        lastWrite: { ...lastWrite, kind: 'Reset', manualAssociationsDiscarded: 7 },
-        manualAssociationCount,
+      snapshot = createWorkflowSnapshot({
+        ...completedUpstream,
+        'auto-associations': 'InProgress',
       });
+      return HttpResponse.json(snapshot);
     }),
+    http.get('/api/autoassociations/build', () => HttpResponse.json({ data: null })),
     http.put('/api/workflow/stages/manual-associations', async () => {
       await options.continueGate;
       if (options.continueError) {
@@ -132,7 +134,7 @@ describe('Manual Associations stage', () => {
       await user.click(screen.getByRole('button', { name: 'Reset to auto-associations' }));
 
       expect(
-        await screen.findByText('This rewrites the Associations app from the current auto-associations.')
+        await screen.findByText(/reopens the Auto-Associations step/)
       ).toBeInTheDocument();
       expect(resetBodies).toHaveLength(0);
 
@@ -148,7 +150,7 @@ describe('Manual Associations stage', () => {
   it('reset dialog shows how many manual associations will be lost', async () => {
     const { resetBodies } = mockApi({ manualAssociationCount: 7 });
     const user = userEvent.setup();
-    const { cleanup } = renderRoute({ initialPath: '/workflow/manual-associations' });
+    const { cleanup, router } = renderRoute({ initialPath: '/workflow/manual-associations' });
 
     try {
       expect(await screen.findByText(/7 manual associations have been made/)).toBeInTheDocument();
@@ -162,8 +164,13 @@ describe('Manual Associations stage', () => {
       await user.click(screen.getByRole('button', { name: 'Discard and reset' }));
 
       await waitFor(() => expect(resetBodies).toEqual([{ discardManualAssociations: true }]));
-      // The count is read again after the reset.
-      expect(await screen.findByText(/No manual associations have been made/)).toBeInTheDocument();
+      // The reset reopens Auto-Associations, where the stage can be confirmed again.
+      await waitFor(() =>
+        expect(router.state.location.pathname).toBe('/workflow/auto-associations')
+      );
+      expect(
+        await screen.findByRole('button', { name: 'Confirm and write to Associations app' })
+      ).toBeInTheDocument();
     } finally {
       cleanup();
     }
@@ -172,7 +179,7 @@ describe('Manual Associations stage', () => {
   it('shows the server message when reset fails', async () => {
     mockApi({ resetError: 'Row count mismatch for Associations: expected 10, found 9.' });
     const user = userEvent.setup();
-    const { cleanup } = renderRoute({ initialPath: '/workflow/manual-associations' });
+    const { cleanup, router } = renderRoute({ initialPath: '/workflow/manual-associations' });
 
     try {
       await screen.findByText(/Last written to the Associations app/);
@@ -183,6 +190,7 @@ describe('Manual Associations stage', () => {
       expect(
         within(alert).getByText('Row count mismatch for Associations: expected 10, found 9.')
       ).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe('/workflow/manual-associations');
     } finally {
       cleanup();
     }

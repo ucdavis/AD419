@@ -22,8 +22,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 const MANUAL_ASSOCIATIONS_URL = 'https://ad419-next.caes.ucdavis.edu/';
 
 // Manual associations are made in AD419 Next, against the data the
-// Auto-Associations stage wrote there. This stage links to it and can put
-// that data back to how it was written.
+// Auto-Associations stage wrote there. This stage links to it and can discard
+// that work and go back to Auto-Associations.
 export function ManualAssociationsStage({ snapshot }: { snapshot: WorkflowSnapshot }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -61,9 +61,13 @@ export function ManualAssociationsStage({ snapshot }: { snapshot: WorkflowSnapsh
         setResetCount(count);
       }
     },
-    onSuccess: (status) => {
-      queryClient.setQueryData(ASSOCIATIONS_APP_STATUS_KEY, status);
+    onSuccess: (updatedSnapshot) => {
+      queryClient.setQueryData(WORKFLOW_SNAPSHOT_KEY, updatedSnapshot);
       void queryClient.invalidateQueries({ queryKey: ASSOCIATIONS_APP_STATUS_KEY });
+      void navigate({
+        params: { stageId: 'auto-associations' },
+        to: '/workflow/$stageId',
+      });
     },
   });
 
@@ -154,6 +158,7 @@ export function ManualAssociationsStage({ snapshot }: { snapshot: WorkflowSnapsh
       <DiscardManualAssociationsDialog
         confirmLabel={resetCount !== null && resetCount > 0 ? 'Discard and reset' : 'Reset'}
         count={resetCount}
+        note="It also reopens the Auto-Associations step, which must be confirmed again before manual associations can continue."
         onCancel={() => setResetCount(null)}
         onConfirm={() => {
           const discard = resetCount !== null && resetCount > 0;

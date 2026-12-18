@@ -8,6 +8,7 @@ using Server.Controllers;
 using Server.Core.Data;
 using Server.Core.Domain;
 using Server.Models.AssociationsApp;
+using Server.Models.Workflow;
 using Server.Tests.AutoAssociations;
 using Server.Tests.JobCodeClassifications;
 using Server.Tests.OrgRReview;
@@ -82,7 +83,7 @@ public class AssociationsAppControllerTests
     }
 
     [Fact]
-    public async Task Reset_writes_with_kind_Reset_and_returns_status()
+    public async Task Reset_writes_then_reopens_auto_associations()
     {
         await using var harness = await Harness.CreateAsync(WorkflowStageIds.AutoAssociations);
 
@@ -91,9 +92,17 @@ public class AssociationsAppControllerTests
         harness.Writer.Writes.Should().Equal(
             (AssociationsAppWriteKind.Confirm, false),
             (AssociationsAppWriteKind.Reset, true));
-        var response = result.Result.Should().BeOfType<OkObjectResult>().Subject.Value
-            .Should().BeOfType<AssociationsAppStatusResponse>().Subject;
-        response.LastWrite!.Kind.Should().Be(AssociationsAppWriteKind.Reset);
+        var snapshot = result.Result.Should().BeOfType<OkObjectResult>().Subject.Value
+            .Should().BeOfType<WorkflowSnapshotResponse>().Subject;
+        snapshot.CurrentStageId.Should().Be(WorkflowStageIds.AutoAssociations);
+        var states = await harness.Db.WorkflowStageStates.AsNoTracking().ToListAsync();
+        states.Single(s => s.StageId == WorkflowStageIds.OrgRReview).Status.Should().Be(WorkflowStageStatus.Complete);
+        var autoAssociations = states.Single(s => s.StageId == WorkflowStageIds.AutoAssociations);
+        autoAssociations.Status.Should().Be(WorkflowStageStatus.InProgress);
+        autoAssociations.CompletedAt.Should().BeNull();
+        states.Single(s => s.StageId == WorkflowStageIds.ManualAssociations).Status.Should().Be(WorkflowStageStatus.NotStarted);
+        // The build is kept, so the stage can be confirmed again as it is.
+        harness.Builder.Clears.Should().Be(0);
     }
 
     [Fact]
@@ -108,6 +117,8 @@ public class AssociationsAppControllerTests
             .Should().BeOfType<ManualAssociationsConfirmationRequiredResponse>().Subject;
         body.Code.Should().Be("ManualAssociationsConfirmationRequired");
         body.ManualAssociationCount.Should().Be(7);
+        var states = await harness.Db.WorkflowStageStates.AsNoTracking().ToListAsync();
+        states.Single(s => s.StageId == WorkflowStageIds.ManualAssociations).Status.Should().Be(WorkflowStageStatus.InProgress);
     }
 
     [Fact]
@@ -176,6 +187,7 @@ public class AssociationsAppControllerTests
         public required DataDbContext DataDb { get; init; }
         public required FakeAssociationsAppWriter Writer { get; init; }
         public required FakeAssociationsAppPuller Puller { get; init; }
+        public required FakeAutoAssociationBuilder Builder { get; init; }
         public required AssociationsAppController Controller { get; init; }
 
         public static async Task<Harness> CreateAsync(string completedThrough)
@@ -184,7 +196,8 @@ public class AssociationsAppControllerTests
             var dataDb = TestDbContextFactory.CreateDataInMemory();
             var writer = new FakeAssociationsAppWriter();
             var puller = new FakeAssociationsAppPuller();
-            var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), writer, puller);
+            var builder = new FakeAutoAssociationBuilder();
+            var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), builder, new FakeJobCodeClassificationService(), writer, puller);
             foreach (var stage in WorkflowStages.All.Where(stage => stage.IsRequired))
             {
                 await service.SetStageStatusAsync(stage.Id, WorkflowStageStatus.Complete, User, CancellationToken.None);
@@ -198,7 +211,7 @@ public class AssociationsAppControllerTests
             {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = User } },
             };
-            return new Harness { Db = db, DataDb = dataDb, Writer = writer, Puller = puller, Controller = controller };
+            return new Harness { Db = db, DataDb = dataDb, Writer = writer, Puller = puller, Builder = builder, Controller = controller };
         }
 
         public async ValueTask DisposeAsync()

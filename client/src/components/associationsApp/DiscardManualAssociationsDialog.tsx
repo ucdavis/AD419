@@ -5,11 +5,14 @@ import { ConfirmationDialog } from '@/shared/ConfirmationDialog.tsx';
 export function DiscardManualAssociationsDialog({
   confirmLabel = 'Discard and write',
   count,
+  note,
   onCancel,
   onConfirm,
 }: {
   confirmLabel?: string;
   count: number | null;
+  // What else confirming does, shown under the message.
+  note?: string;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -33,6 +36,7 @@ export function DiscardManualAssociationsDialog({
       ) : (
         <p>This rewrites the Associations app from the current auto-associations.</p>
       )}
+      {note ? <p className="mt-2">{note}</p> : null}
     </ConfirmationDialog>
   );
 }

@@ -4,6 +4,7 @@ using Server.AssociationsApp;
 using Server.Core.Data;
 using Server.Core.Domain;
 using Server.Models.AssociationsApp;
+using Server.Models.Workflow;
 using Server.Workflow;
 
 namespace Server.Controllers;
@@ -56,11 +57,12 @@ public sealed class AssociationsAppController(
 
     /// <summary>
     /// "Reset to auto-associations": reruns the write from the current
-    /// staging data, which discards every manual association made since.
-    /// Stage states do not change.
+    /// staging data, which discards every manual association made since, then
+    /// reopens Auto-Associations so it can be reviewed, rebuilt and confirmed
+    /// again. A failed write leaves the stages as they were.
     /// </summary>
     [HttpPost("reset")]
-    public async Task<ActionResult<AssociationsAppStatusResponse>> Reset(
+    public async Task<ActionResult<WorkflowSnapshotResponse>> Reset(
         ResetAssociationsAppRequest request,
         CancellationToken cancellationToken)
     {
@@ -82,7 +84,11 @@ public sealed class AssociationsAppController(
                 AssociationsAppWriteKind.Reset,
                 request.DiscardManualAssociations,
                 cancellationToken);
-            return Ok(await StatusResponseAsync(run, cancellationToken));
+
+            // The write is committed, so the stages must follow it even if
+            // the request is abandoned here.
+            await workflowService.ResetFromStageAsync(WorkflowStageIds.AutoAssociations, User, CancellationToken.None);
+            return Ok(await workflowService.GetSnapshotAsync(User, CancellationToken.None));
         }
         catch (ManualAssociationsConfirmationRequiredException ex)
         {

@@ -1,4 +1,5 @@
 import { fetchJson, HttpError } from '../lib/api.ts';
+import type { WorkflowSnapshot } from '@/types.ts';
 import { queryOptions } from '@tanstack/react-query';
 
 // One successful write of the cycle's data to the Associations app (AD419
@@ -62,8 +63,10 @@ export const finalPullQueryOptions = () =>
     queryKey: FINAL_PULL_KEY,
   });
 
+// Rewrites the Associations app and reopens Auto-Associations. Returns the
+// workflow with that stage in progress.
 export function resetAssociationsApp(discardManualAssociations: boolean) {
-  return fetchJson<AssociationsAppStatus>('/api/associationsapp/reset', {
+  return fetchJson<WorkflowSnapshot>('/api/associationsapp/reset', {
     body: JSON.stringify({ discardManualAssociations }),
     method: 'POST',
   });
