@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import type { FinalReport } from '@/queries/finalReports.ts';
+import { QueryClient } from '@tanstack/react-query';
+import {
+  FINAL_REPORT_KEY,
+  type FinalReport,
+} from '@/queries/finalReports.ts';
 import { createWorkflowSnapshot, server } from '@/test/mswUtils.ts';
 import { renderRoute } from '@/test/routerUtils.tsx';
 
@@ -502,6 +506,82 @@ describe('Final Reports stage', () => {
       expect(
         screen.getByRole('button', { name: 'Complete Workflow' })
       ).toBeDisabled();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('holds completion and exports while the report refreshes', async () => {
+    mockApi(report);
+    const refresh = Promise.withResolvers<void>();
+    let fetches = 0;
+    server.use(
+      http.get('/api/finalreports', async () => {
+        fetches += 1;
+        if (fetches > 1) {
+          await refresh.promise;
+        }
+        return HttpResponse.json(report);
+      })
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { cleanup } = renderRoute({
+      initialPath: '/workflow/final-reports',
+      queryClient,
+    });
+
+    try {
+      const complete = await screen.findByRole('button', {
+        name: 'Complete Workflow',
+      });
+      await waitFor(() => expect(complete).toBeEnabled());
+      expect(screen.getByRole('button', { name: 'Export' })).toBeEnabled();
+
+      void queryClient.refetchQueries({ queryKey: FINAL_REPORT_KEY });
+      expect(await screen.findByText(/Refreshing\.{3}/)).toBeInTheDocument();
+      expect(complete).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Export' })).toBeDisabled();
+
+      refresh.resolve();
+      await waitFor(() => expect(complete).toBeEnabled());
+      expect(screen.getByRole('button', { name: 'Export' })).toBeEnabled();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('cannot complete after a refresh fails', async () => {
+    mockApi(report);
+    let fetches = 0;
+    server.use(
+      http.get('/api/finalreports', () => {
+        fetches += 1;
+        return fetches > 1
+          ? new HttpResponse(null, { status: 500 })
+          : HttpResponse.json(report);
+      })
+    );
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { cleanup } = renderRoute({
+      initialPath: '/workflow/final-reports',
+      queryClient,
+    });
+
+    try {
+      const complete = await screen.findByRole('button', {
+        name: 'Complete Workflow',
+      });
+      await waitFor(() => expect(complete).toBeEnabled());
+
+      await queryClient.refetchQueries({ queryKey: FINAL_REPORT_KEY });
+      await waitFor(() => expect(complete).toBeDisabled());
+      expect(
+        screen.queryByRole('button', { name: 'Export' })
+      ).not.toBeInTheDocument();
     } finally {
       cleanup();
     }

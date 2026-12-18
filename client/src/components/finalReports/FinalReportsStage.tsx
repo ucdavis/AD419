@@ -24,11 +24,14 @@ import {
   updateWorkflowStageStatus,
 } from '@/queries.ts';
 import { DataTable } from '@/shared/dataTable.tsx';
-import { ExportDataButton } from '@/shared/exportDataButton.tsx';
+import {
+  ExportDataButton,
+  type ExportDataButtonProps,
+} from '@/shared/exportDataButton.tsx';
 import type { WorkflowSnapshot } from '@/types.ts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 
 export type FinalReportsTabId =
   | 'initial'
@@ -80,6 +83,15 @@ export const FINAL_REPORTS_TABS: {
     note: 'The other projects from Final reports in last year’s NRS_UCD layout. Smith-Lever (SL) has no source here and is added by hand. The export leaves out the n/a columns.',
   },
 ];
+
+// True while the report is being fetched again: the page may be about to
+// change, so its exports wait for the fresh report.
+const RefreshingContext = createContext(false);
+
+function ReportExportButton<T>(props: ExportDataButtonProps<T>) {
+  const refreshing = useContext(RefreshingContext);
+  return <ExportDataButton {...props} disabled={refreshing} />;
+}
 
 const wholeDollars = new Intl.NumberFormat('en-US', {
   currency: 'USD',
@@ -207,7 +219,7 @@ function ProjectSfnTable({
         data={rows}
         initialState={{ pagination: { pageSize: 25 } }}
         tableActions={
-          <ExportDataButton
+          <ReportExportButton
             columns={csv}
             data={flat}
             filename={filename}
@@ -342,7 +354,7 @@ function CreditsTab({ report }: { report: FinalReport }) {
             data={report.netCredits}
             globalFilter="none"
             tableActions={
-              <ExportDataButton
+              <ReportExportButton
                 columns={netCreditCsv}
                 data={report.netCredits}
                 filename="final-reports-net-credits.csv"
@@ -400,7 +412,7 @@ function ProrationTab({ report }: { report: FinalReport }) {
             data={report.pools}
             globalFilter="none"
             tableActions={
-              <ExportDataButton
+              <ReportExportButton
                 columns={poolCsv}
                 data={report.pools}
                 filename="final-reports-deans-office-pools.csv"
@@ -442,7 +454,7 @@ function BelowZeroTab({ report }: { report: FinalReport }) {
         data={report.clamped}
         initialState={{ pagination: { pageSize: 25 } }}
         tableActions={
-          <ExportDataButton
+          <ReportExportButton
             columns={clampedCsv}
             data={report.clamped}
             filename="final-reports-negative-values.csv"
@@ -583,7 +595,7 @@ function SheetTable({
       data={sheet.rows}
       initialState={{ pagination: { pageSize: 25 } }}
       tableActions={
-        <ExportDataButton
+        <ReportExportButton
           columns={csv}
           data={flat}
           filename={filename}
@@ -647,8 +659,12 @@ export function FinalReportsStage({
     data: report,
     error,
     isError,
+    isFetching,
     isLoading,
   } = useQuery(finalReportQueryOptions());
+  // A refresh in progress or one that failed leaves an older report in the
+  // cache; nothing is completed or exported from it.
+  const refreshing = isFetching && !isLoading;
 
   const completeMutation = useMutation({
     mutationFn: () => updateWorkflowStageStatus('final-reports', 'Complete'),
@@ -668,7 +684,9 @@ export function FinalReportsStage({
           <button
             className="btn btn-primary"
             // The server refuses too: the report needs this cycle's pull.
-            disabled={completeMutation.isPending || !report}
+            disabled={
+              completeMutation.isPending || !report || isFetching || isError
+            }
             onClick={() => completeMutation.mutate()}
             type="button"
           >
@@ -692,9 +710,10 @@ export function FinalReportsStage({
             Associations pulls it.
           </p>
         ) : report ? (
-          <>
+          <RefreshingContext value={refreshing}>
             <p className="text-sm text-base-content/70">
               From the pull of {new Date(report.pulledAt).toLocaleString()}
+              {refreshing ? '. Refreshing...' : ''}
             </p>
             <div className="tabs tabs-bordered" role="tablist">
               {FINAL_REPORTS_TABS.map((tab) => (
@@ -742,7 +761,7 @@ export function FinalReportsStage({
             ) : (
               <BelowZeroTab report={report} />
             )}
-          </>
+          </RefreshingContext>
         ) : null}
 
         {completeMutation.isError ? (

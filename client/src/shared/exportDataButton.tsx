@@ -7,10 +7,11 @@ import {
 } from '@/lib/csv.ts';
 import { useEffect, useRef, useState } from 'react';
 
-interface ExportDataButtonProps<T> {
+export interface ExportDataButtonProps<T> {
   className?: string;
   columns: CsvColumn<T>[];
   data: T[];
+  disabled?: boolean;
   filename: string;
   label?: string;
 }
@@ -19,6 +20,7 @@ export function ExportDataButton<T>({
   className = '',
   columns,
   data,
+  disabled = false,
   filename,
   label = 'Export',
 }: ExportDataButtonProps<T>) {
@@ -30,6 +32,7 @@ export function ExportDataButton<T>({
   return (
     <button
       className={`btn btn-sm ${className}`.trim()}
+      disabled={disabled}
       onClick={handleExport}
       type="button"
     >
