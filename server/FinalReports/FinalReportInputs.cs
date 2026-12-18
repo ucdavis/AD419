@@ -15,9 +15,10 @@ public sealed record FinalReportProject(
 
 /// <summary>
 /// An amount on a project under one SFN: dollars under a fund SFN, or FTE
-/// under a job SFN.
+/// under a job SFN. OrgR is the expense's OrgR for an association, which
+/// credits are netted within, and null for an upload.
 /// </summary>
-public sealed record ProjectSfnAmount(string AccessionNumber, AmountKind Kind, string Sfn, decimal Amount);
+public sealed record ProjectSfnAmount(string AccessionNumber, AmountKind Kind, string Sfn, decimal Amount, string? OrgR = null);
 
 /// <summary>Dean's office dollars or FTE under one SFN left for proration.</summary>
 public sealed record SfnAmount(AmountKind Kind, string Sfn, decimal Amount);

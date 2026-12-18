@@ -8,6 +8,7 @@ import type { CsvColumn } from '@/lib/csv.ts';
 import {
   type ClampedValue,
   type DeansOfficePool,
+  type NetCredit,
   type FinalReport,
   type FinalReportColumn,
   type FinalReportProject,
@@ -28,6 +29,7 @@ import { useState } from 'react';
 
 export type FinalReportsTabId =
   | 'initial'
+  | 'credits'
   | 'proration'
   | 'below-zero'
   | 'final';
@@ -43,9 +45,14 @@ export const FINAL_REPORTS_TABS: {
     note: 'Each project’s associated dollars by fund SFN and FTE by job SFN, from AD419 Next and the under-$100 split. Nothing is prorated or rounded yet.',
   },
   {
+    id: 'credits',
+    label: 'Credits',
+    note: 'Within each OrgR and SFN, a project below 0 is set to 0 and the total of those credits is taken off the OrgR’s other projects in that SFN, in proportion to their amounts. Where an OrgR’s credits are more than its expenses in an SFN, all its projects in that SFN are set to 0.',
+  },
+  {
     id: 'proration',
     label: 'Dean’s office proration',
-    note: 'Dean’s office (ADNO and ACL1 to ACL5) dollars and FTE left unassociated, spread over the projects that have an amount in the same SFN, in proportion to that amount.',
+    note: 'Dean’s office (ADNO and ACL1 to ACL5) dollars and FTE left unassociated, spread over the projects that have an amount in the same SFN after credits, in proportion to that amount.',
   },
   {
     id: 'below-zero',
@@ -55,7 +62,7 @@ export const FINAL_REPORTS_TABS: {
   {
     id: 'final',
     label: 'Final reports',
-    note: 'Initial plus the dean’s office share plus the Field Station and CE Specialist uploads. Dollars are rounded to whole dollars and FTE to one decimal. Anything below 0 is reported as 0 and listed on the Below 0 tab.',
+    note: 'Initial after credits, plus the dean’s office share, plus the Field Station and CE Specialist uploads. Dollars are rounded to whole dollars and FTE to one decimal. Anything below 0 is reported as 0 and listed on the Below 0 tab.',
   },
 ];
 
@@ -197,7 +204,34 @@ function ProjectSfnTable({
   );
 }
 
-// Associated is what projects already carry in the SFN, the basis the
+const netCreditColumns: ColumnDef<NetCredit>[] = [
+  { accessorKey: 'orgR', header: 'OrgR' },
+  {
+    accessorFn: (row) => (row.kind === 'Fte' ? `FTE ${row.sfn}` : row.sfn),
+    header: 'SFN',
+    id: 'sfn',
+  },
+  { accessorKey: 'label', header: 'Label' },
+  {
+    accessorKey: 'net',
+    cell: ({ getValue, row }) =>
+      formatAmount(row.original.kind, getValue<number>(), 'exact'),
+    header: 'Net credit left out',
+    meta: numberMeta,
+  },
+  { accessorKey: 'projects', header: 'Projects set to 0', meta: numberMeta },
+];
+
+const netCreditCsv: CsvColumn<NetCredit>[] = [
+  { header: 'OrgR', key: 'orgR' },
+  { header: 'Kind', key: 'kind' },
+  { header: 'SFN', key: 'sfn' },
+  { header: 'Label', key: 'label' },
+  { header: 'Net credit left out', key: 'net' },
+  { header: 'Projects set to 0', key: 'projects' },
+];
+
+// Associated is what projects carry in the SFN after credits, the basis the
 // dean's office amount is spread over; Pro-rated is that amount.
 const poolColumns: ColumnDef<DeansOfficePool>[] = [
   {
@@ -269,6 +303,51 @@ function InitialTab({ report }: { report: FinalReport }) {
       rows={report.initial}
       title="Associated amounts by project and SFN"
     />
+  );
+}
+
+function CreditsTab({ report }: { report: FinalReport }) {
+  return (
+    <div className="space-y-6">
+      {report.netCredits.length > 0 ? (
+        <section className="space-y-2">
+          <div className="alert alert-warning" role="alert">
+            <span>
+              {report.netCredits.length === 1
+                ? 'One OrgR has'
+                : `${report.netCredits.length} OrgRs have`}{' '}
+              more credits than expenses in an SFN. Every project from{' '}
+              {report.netCredits.length === 1 ? 'it' : 'them'} in that SFN is
+              reported as 0 and the net credit is left out of the report.
+            </span>
+          </div>
+          <DataTable
+            columns={netCreditColumns}
+            data={report.netCredits}
+            globalFilter="none"
+            tableActions={
+              <ExportDataButton
+                columns={netCreditCsv}
+                data={report.netCredits}
+                filename="final-reports-net-credits.csv"
+                label="Export"
+              />
+            }
+          />
+        </section>
+      ) : null}
+      {report.credits.length === 0 ? (
+        <p>No project has a credit to net.</p>
+      ) : (
+        <ProjectSfnTable
+          columns={report.columns}
+          filename="final-reports-credits.csv"
+          precision="exact"
+          rows={report.credits}
+          title="Change from netting credits, by project and SFN"
+        />
+      )}
+    </div>
   );
 }
 
@@ -444,13 +523,17 @@ export function FinalReportsStage({
                 >
                   {tab.id === 'below-zero' && report.clamped.length > 0
                     ? `${tab.label} (${report.clamped.length})`
-                    : tab.label}
+                    : tab.id === 'credits' && report.netCredits.length > 0
+                      ? `${tab.label} (${report.netCredits.length})`
+                      : tab.label}
                 </button>
               ))}
             </div>
             <p className="text-sm">{activeTab.note}</p>
             {activeId === 'initial' ? (
               <InitialTab report={report} />
+            ) : activeId === 'credits' ? (
+              <CreditsTab report={report} />
             ) : activeId === 'proration' ? (
               <ProrationTab report={report} />
             ) : activeId === 'final' ? (

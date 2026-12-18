@@ -120,6 +120,8 @@ public sealed class FinalReportWorkbookTests
             [],
             [],
             [],
+            [],
+            [],
             [
                 new FinalReportProjectDto("1000001", "CA-D-ABC-0001-H", "Smith, A", false, hatch, 0, 0),
                 new FinalReportProjectDto("1000002", "CA-D-ABC-0002-CG", "Jones, B", true, grant, 0, 0),

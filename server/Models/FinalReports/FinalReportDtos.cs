@@ -17,9 +17,16 @@ public sealed record FinalReportProjectDto(
     decimal TotalFte);
 
 /// <summary>
+/// An OrgR whose credits under one SFN are more than its expenses. Every
+/// project's amount from that OrgR under the SFN is reported as 0, and Net
+/// (below 0) is left out of the report.
+/// </summary>
+public sealed record NetCreditDto(string OrgR, string Kind, string Sfn, string Label, decimal Net, int Projects);
+
+/// <summary>
 /// The dean's office amount under one SFN and how it was spread. Basis is
-/// the sum over projects of the absolute value of their amount under the SFN.
-/// When it is 0 nothing could take the pool and Allocated is 0.
+/// the sum over projects of their amount under the SFN after credits are
+/// netted. When it is 0 nothing could take the pool and Allocated is 0.
 /// </summary>
 public sealed record DeansOfficePoolDto(string Kind, string Sfn, string Label, decimal Pool, decimal Basis, decimal Allocated);
 
@@ -47,6 +54,8 @@ public sealed record FinalReportDto(
     DateTimeOffset PulledAt,
     IReadOnlyList<FinalReportColumnDto> Columns,
     IReadOnlyList<FinalReportProjectDto> Initial,
+    IReadOnlyList<FinalReportProjectDto> Credits,
+    IReadOnlyList<NetCreditDto> NetCredits,
     IReadOnlyList<DeansOfficePoolDto> Pools,
     IReadOnlyList<FinalReportProjectDto> Proration,
     IReadOnlyList<FinalReportProjectDto> Final,

@@ -56,6 +56,17 @@ const report: FinalReport = {
     },
     { key: 'Fte:241', kind: 'Fte', label: 'Scientist', sfn: '241' },
   ],
+  credits: [
+    {
+      accessionNumber: '1000001',
+      is204: false,
+      projectDirector: 'Smith, A',
+      projectNumber: 'CA-D-ABC-0001-H',
+      totalExpenses: -40,
+      totalFte: 0,
+      values: { 'Expenses:201': -40 },
+    },
+  ],
   final: [
     {
       accessionNumber: '1000001',
@@ -90,6 +101,16 @@ const report: FinalReport = {
       totalExpenses: 1300.25,
       totalFte: 0.6,
       values: { 'Expenses:201': 1000, 'Expenses:220': 300.25, 'Fte:241': 0.6 },
+    },
+  ],
+  netCredits: [
+    {
+      kind: 'Expenses',
+      label: 'Multi-State Research Funds',
+      net: -70,
+      orgR: 'AARE',
+      projects: 2,
+      sfn: '202',
     },
   ],
   pools: [
@@ -165,6 +186,7 @@ describe('Final Reports stage', () => {
       ).toBeInTheDocument();
       expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
         'Initial by SFN',
+        'Credits (1)',
         'Dean’s office proration',
         'Below 0 (1)',
         'Final reports',
@@ -224,6 +246,27 @@ describe('Final Reports stage', () => {
         .at(-1)!;
       expect(within(finalRow).getByText('$1,500')).toBeInTheDocument();
       expect(within(finalRow).getAllByText('0.7')).not.toHaveLength(0);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('shows the credit changes and warns about an OrgR with net credits', async () => {
+    mockApi(report);
+    const user = userEvent.setup();
+    const { cleanup } = renderRoute({ initialPath: '/workflow/final-reports' });
+
+    try {
+      await user.click(await screen.findByRole('tab', { name: 'Credits (1)' }));
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'One OrgR has more credits than expenses in an SFN.'
+      );
+      const orgRRow = screen.getByRole('row', { name: /AARE/ });
+      expect(orgRRow).toHaveTextContent('202');
+      expect(orgRRow).toHaveTextContent('-$70.00');
+      expect(
+        screen.getByRole('row', { name: /CA-D-ABC-0001-H/ })
+      ).toHaveTextContent('-$40.00');
     } finally {
       cleanup();
     }

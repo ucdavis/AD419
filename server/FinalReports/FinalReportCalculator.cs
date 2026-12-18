@@ -3,18 +3,23 @@ using Server.Models.FinalReports;
 namespace Server.FinalReports;
 
 /// <summary>
-/// Builds the three Final Reports tabs from the pulled associations, the
-/// dean's office pool and the Field Station and CE Specialist uploads.
+/// Builds the Final Reports tabs from the pulled associations, the dean's
+/// office pool and the Field Station and CE Specialist uploads.
 ///
 /// 1. Initial: each project's associated dollars by fund SFN and FTE by job
 ///    SFN.
-/// 2. Proration: each SFN's dean's office pool spread over the projects that
-///    have an amount under that SFN, in proportion to the absolute value of
-///    that amount (last year's step 19).
-/// 3. Final: initial plus proration plus the uploads, which are added as they
-///    are and are not part of the proration. Each value is rounded (dollars
-///    whole, FTE to one decimal) and a value below 0 is reported as 0 and
-///    listed, so totals are sums of what the report shows.
+/// 2. Credits: within each OrgR and SFN, a project whose amount is below 0
+///    is set to 0, and the total of those credits is taken off the OrgR's
+///    other projects in that SFN in proportion to their amounts. When the
+///    credits are more than the expenses, every project in that OrgR and SFN
+///    is set to 0 and the OrgR is listed.
+/// 3. Proration: each SFN's dean's office pool spread over the projects that
+///    have an amount under that SFN after credits, in proportion to that
+///    amount.
+/// 4. Final: initial after credits plus proration plus the uploads, which
+///    are added as they are and are not part of the proration. Each value is
+///    rounded (dollars whole, FTE to one decimal) and a value below 0 is
+///    reported as 0 and listed, so totals are sums of what the report shows.
 /// </summary>
 public static class FinalReportCalculator
 {
@@ -51,6 +56,17 @@ public static class FinalReportCalculator
         }
 
         var initial = Sum(inputs.Associated);
+        var (netted, netCredits) = NetCredits(inputs.Associated, inputs.SfnLabels);
+        var credits = new Amounts();
+        foreach (var ((accession, kind, sfn), value) in netted.All())
+        {
+            var change = value - initial.Get(accession, kind, sfn);
+            if (change != 0)
+            {
+                credits.Add(accession, kind, sfn, change);
+            }
+        }
+
         var proration = new Amounts();
         var pools = new List<DeansOfficePoolDto>();
 
@@ -62,7 +78,7 @@ public static class FinalReportCalculator
             .ThenBy(pool => pool.Sfn, StringComparer.Ordinal);
         foreach (var (kind, sfn, amount) in poolBySfn)
         {
-            var shares = initial.Under(kind, sfn).Where(item => item.Amount != 0).ToList();
+            var shares = netted.Under(kind, sfn).Where(item => item.Amount != 0).ToList();
             var basis = shares.Sum(item => Math.Abs(item.Amount));
             var allocated = 0m;
             if (basis != 0)
@@ -79,7 +95,7 @@ public static class FinalReportCalculator
         }
 
         var unrounded = new Amounts();
-        unrounded.AddAll(initial);
+        unrounded.AddAll(netted);
         unrounded.AddAll(proration);
         unrounded.AddAll(Sum(inputs.FieldStation));
         unrounded.AddAll(Sum(inputs.CeSpecialists));
@@ -116,6 +132,8 @@ public static class FinalReportCalculator
             pulledAt,
             columns,
             Rows(initial, initial.Accessions(), projects),
+            Rows(credits, credits.Accessions(), projects),
+            netCredits,
             pools,
             Rows(proration, proration.Accessions(), projects),
             Rows(final, finalAccessions, projects),
@@ -125,6 +143,44 @@ public static class FinalReportCalculator
                 .ThenBy(item => item.Sfn, StringComparer.Ordinal)
                 .ToList());
     }
+
+    // Nets credits within each OrgR and SFN. Projects below 0 go to 0 and
+    // their total comes off the projects above 0 in proportion to their
+    // amounts, so none of them goes below 0 either. If the credits are more
+    // than the expenses, all go to 0 and the OrgR is listed.
+    private static (Amounts Netted, List<NetCreditDto> NetCredits) NetCredits(
+        IEnumerable<ProjectSfnAmount> associated,
+        IReadOnlyDictionary<string, string> sfnLabels)
+    {
+        var netted = new Amounts();
+        var netCredits = new List<NetCreditDto>();
+        var groups = associated
+            .GroupBy(row => (row.Kind, Sfn: Sfn(row.Sfn), OrgR: OrgR(row.OrgR)))
+            .OrderBy(group => group.Key.Kind)
+            .ThenBy(group => group.Key.Sfn, StringComparer.Ordinal)
+            .ThenBy(group => group.Key.OrgR, StringComparer.Ordinal);
+        foreach (var group in groups)
+        {
+            var (kind, sfn, orgR) = group.Key;
+            var byProject = Sum(group).All().Select(item => (item.Key.Accession, Amount: item.Value)).ToList();
+            var expenses = byProject.Where(item => item.Amount > 0).Sum(item => item.Amount);
+            var net = byProject.Sum(item => item.Amount);
+            if (net < 0)
+            {
+                netCredits.Add(new NetCreditDto(orgR, kind.ToString(), sfn, Label(sfnLabels, kind, sfn), net, byProject.Count));
+            }
+
+            foreach (var (accession, amount) in byProject)
+            {
+                var kept = net <= 0 || amount <= 0 ? 0m : amount * net / expenses;
+                netted.Add(accession, kind, sfn, kept);
+            }
+        }
+
+        return (netted, netCredits);
+    }
+
+    private static string OrgR(string? orgR) => orgR?.Trim().ToUpperInvariant() ?? string.Empty;
 
     private static List<FinalReportProjectDto> Rows(
         Amounts amounts,
@@ -200,6 +256,9 @@ public static class FinalReportCalculator
         }
 
         public IEnumerable<KeyValuePair<(string Accession, AmountKind Kind, string Sfn), decimal>> All() => values;
+
+        public decimal Get(string accession, AmountKind kind, string sfn) =>
+            values.GetValueOrDefault((accession, kind, sfn));
 
         public IEnumerable<string> Accessions() => values.Keys.Select(key => key.Accession);
 

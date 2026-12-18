@@ -22,9 +22,20 @@ export interface FinalReportProject {
   values: Record<string, number>;
 }
 
+// An OrgR whose credits under one SFN are more than its expenses. All its
+// projects in that SFN are reported as 0 and net (below 0) is left out.
+export interface NetCredit {
+  kind: AmountKind;
+  label: string;
+  net: number;
+  orgR: string;
+  projects: number;
+  sfn: string;
+}
+
 // The dean's office amount under one SFN and how much of it was spread.
-// basis is the sum of the absolute project amounts under the SFN; 0 means no
-// project could take the pool.
+// basis is the sum of the project amounts under the SFN after credits; 0
+// means no project could take the pool.
 export interface DeansOfficePool {
   allocated: number;
   basis: number;
@@ -56,8 +67,10 @@ export interface UnplacedValue {
 export interface FinalReport {
   clamped: ClampedValue[];
   columns: FinalReportColumn[];
+  credits: FinalReportProject[];
   final: FinalReportProject[];
   initial: FinalReportProject[];
+  netCredits: NetCredit[];
   pools: DeansOfficePool[];
   proration: FinalReportProject[];
   pulledAt: string;

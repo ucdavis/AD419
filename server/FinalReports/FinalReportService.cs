@@ -9,7 +9,7 @@ namespace Server.FinalReports;
 public interface IFinalReportService
 {
     /// <summary>
-    /// The three Final Reports tabs from the data pulled from the
+    /// The Final Reports tabs from the data pulled from the
     /// Associations app and the Field Station and CE Specialist uploads.
     /// </summary>
     Task<FinalReportDto> GetReportAsync(DateTimeOffset pulledAt, CancellationToken cancellationToken);
@@ -42,21 +42,23 @@ public sealed class FinalReportService(
             .ToList();
 
         // Each association's dollars fall under its expense's fund SFN and
-        // its FTE under the expense's job SFN. Associations are stored as
+        // its FTE under the expense's job SFN, kept apart by the expense's
+        // OrgR, which credits are netted within. Associations are stored as
         // float, so the sums are cast back to fixed decimals.
         var associated = (await connection.QueryAsync<AssociatedRow>(Command(
             """
             SELECT
                 a.[Accession] AS [AccessionNumber],
+                e.[OrgR],
                 e.[Exp_SFN] AS [ExpenseSfn],
                 e.[FTE_SFN] AS [FteSfn],
                 CAST(SUM(a.[Expenses]) AS DECIMAL(19, 4)) AS [Expenses],
                 CAST(SUM(a.[FTE]) AS DECIMAL(19, 6)) AS [Fte]
             FROM [data].[FinalAssociations] a
             JOIN [data].[FinalExpenses] e ON e.[ExpenseID] = a.[ExpenseID]
-            GROUP BY a.[Accession], e.[Exp_SFN], e.[FTE_SFN]
+            GROUP BY a.[Accession], e.[OrgR], e.[Exp_SFN], e.[FTE_SFN]
             """, cancellationToken)))
-            .SelectMany(row => Both(row.AccessionNumber, row.ExpenseSfn, row.Expenses, row.FteSfn, row.Fte))
+            .SelectMany(row => Both(row.AccessionNumber, row.ExpenseSfn, row.Expenses, row.FteSfn, row.Fte, row.OrgR))
             .ToList();
 
         // What is left of each dean's office expense after its associations,
@@ -148,16 +150,17 @@ public sealed class FinalReportService(
         string? expenseSfn,
         decimal expenses,
         string? fteSfn,
-        decimal fte)
+        decimal fte,
+        string? orgR = null)
     {
         if (expenses != 0)
         {
-            yield return new ProjectSfnAmount(accession, AmountKind.Expenses, expenseSfn ?? string.Empty, expenses);
+            yield return new ProjectSfnAmount(accession, AmountKind.Expenses, expenseSfn ?? string.Empty, expenses, orgR);
         }
 
         if (fte != 0)
         {
-            yield return new ProjectSfnAmount(accession, AmountKind.Fte, fteSfn ?? string.Empty, fte);
+            yield return new ProjectSfnAmount(accession, AmountKind.Fte, fteSfn ?? string.Empty, fte, orgR);
         }
     }
 
@@ -174,7 +177,7 @@ public sealed class FinalReportService(
 
     private sealed record ProjectRow(string AccessionNumber, string? ProjectNumber, string? ProjectDirector, bool Is204);
 
-    private sealed record AssociatedRow(string AccessionNumber, string? ExpenseSfn, string? FteSfn, decimal Expenses, decimal Fte);
+    private sealed record AssociatedRow(string AccessionNumber, string? OrgR, string? ExpenseSfn, string? FteSfn, decimal Expenses, decimal Fte);
 
     private sealed record PoolRow(string? ExpenseSfn, string? FteSfn, decimal Expenses, decimal Fte);
 

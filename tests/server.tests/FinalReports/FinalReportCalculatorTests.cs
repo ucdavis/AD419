@@ -41,13 +41,13 @@ public sealed class FinalReportCalculatorTests
     }
 
     [Fact]
-    public void Deans_office_pool_is_prorated_by_absolute_project_amount_in_the_same_sfn()
+    public void Deans_office_pool_is_prorated_by_project_amount_in_the_same_sfn()
     {
         var report = Calculate(
             associated:
             [
                 Exp("1000001", "220", 300m),
-                Exp("1000002", "220", -100m),
+                Exp("1000002", "220", 100m),
                 Exp("1000002", "221", 500m),
             ],
             pool: [new SfnAmount(AmountKind.Expenses, "220", 80m)]);
@@ -61,9 +61,94 @@ public sealed class FinalReportCalculatorTests
             .BeEquivalentTo(new Dictionary<string, decimal> { ["Expenses:220"] = 20m });
 
         Final("1000001", report)["Expenses:220"].Should().Be(360m);
+        Final("1000002", report)["Expenses:220"].Should().Be(120m);
         Final("1000002", report)["Expenses:221"].Should().Be(500m);
+        report.Clamped.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Credits_are_netted_within_the_orgr_and_sfn_in_proportion_to_project_amounts()
+    {
+        var report = Calculate(
+            associated:
+            [
+                Exp("1000001", "201", 300m, "AARE"),
+                Exp("1000002", "201", 100m, "AARE"),
+                Exp("1000003", "201", -40m, "AARE"),
+                // Another OrgR's expenses on the project with the credit stay.
+                Exp("1000003", "201", 50m, "ABAE"),
+            ]);
+
+        // The $40 credit comes off 300 and 100 in a 3 to 1 split.
+        Final("1000001", report)["Expenses:201"].Should().Be(270m);
+        Final("1000002", report)["Expenses:201"].Should().Be(90m);
+        Final("1000003", report)["Expenses:201"].Should().Be(50m);
+        report.Credits.Select(row => (row.AccessionNumber, row.Values["Expenses:201"])).Should().BeEquivalentTo(
+            new[] { ("1000001", -30m), ("1000002", -10m), ("1000003", 40m) });
+        report.Initial.Single(row => row.AccessionNumber == "1000003").Values["Expenses:201"].Should().Be(10m);
+        report.NetCredits.Should().BeEmpty();
+        report.Clamped.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void An_orgr_with_more_credits_than_expenses_in_an_sfn_is_zeroed_and_listed()
+    {
+        var report = Calculate(
+            associated:
+            [
+                Exp("1000001", "202", 30m, "aare "),
+                Exp("1000002", "202", -100m, "AARE"),
+                Exp("1000002", "220", 75m, "AARE"),
+            ],
+            labels: new Dictionary<string, string> { ["202"] = "Multi-State Research Funds" });
+
+        report.NetCredits.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new NetCreditDto("AARE", "Expenses", "202", "Multi-State Research Funds", -70m, 2));
+        Final("1000001", report)["Expenses:202"].Should().Be(0m);
+        Final("1000002", report)["Expenses:202"].Should().Be(0m);
+        Final("1000002", report)["Expenses:220"].Should().Be(75m);
+        report.Clamped.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Fte_credits_are_netted_within_the_orgr_and_job_sfn()
+    {
+        var report = Calculate(
+            associated: [Fte("1000001", "245", 0.9m, "AARE"), Fte("1000002", "245", -0.3m, "AARE")]);
+
+        Final("1000001", report)["Fte:245"].Should().Be(0.6m);
+        Final("1000002", report)["Fte:245"].Should().Be(0m);
+    }
+
+    [Fact]
+    public void Deans_office_pool_is_prorated_on_the_amounts_after_credits()
+    {
+        var report = Calculate(
+            associated:
+            [
+                Exp("1000001", "220", 300m, "AARE"),
+                Exp("1000002", "220", -100m, "AARE"),
+            ],
+            pool: [new SfnAmount(AmountKind.Expenses, "220", 80m)]);
+
+        // 1000001 carries 200 after the credit and 1000002 carries 0, so the
+        // whole pool goes to 1000001.
+        report.Pools.Should().ContainSingle().Which.Basis.Should().Be(200m);
+        Final("1000001", report)["Expenses:220"].Should().Be(280m);
+        Final("1000002", report)["Expenses:220"].Should().Be(0m);
+        report.Clamped.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_negative_deans_office_pool_can_still_leave_a_value_below_0()
+    {
+        var report = Calculate(
+            associated: [Exp("1000001", "220", 10m)],
+            pool: [new SfnAmount(AmountKind.Expenses, "220", -30m)]);
+
         report.Clamped.Should().ContainSingle().Which.Should()
-            .BeEquivalentTo(new ClampedValueDto("1000002", "CA-D-ABC-0002-CG", "Expenses", "220", -80m));
+            .BeEquivalentTo(new ClampedValueDto("1000001", "CA-D-ABC-0001-H", "Expenses", "220", -20m));
+        Final("1000001", report).Should().NotContainKey("Expenses:220");
     }
 
     [Fact]
@@ -187,11 +272,11 @@ public sealed class FinalReportCalculatorTests
     private static IReadOnlyDictionary<string, decimal> Final(string accession, FinalReportDto report) =>
         report.Final.Single(row => row.AccessionNumber == accession).Values;
 
-    private static ProjectSfnAmount Exp(string accession, string sfn, decimal amount) =>
-        new(accession, AmountKind.Expenses, sfn, amount);
+    private static ProjectSfnAmount Exp(string accession, string sfn, decimal amount, string? orgR = null) =>
+        new(accession, AmountKind.Expenses, sfn, amount, orgR);
 
-    private static ProjectSfnAmount Fte(string accession, string sfn, decimal amount) =>
-        new(accession, AmountKind.Fte, sfn, amount);
+    private static ProjectSfnAmount Fte(string accession, string sfn, decimal amount, string? orgR = null) =>
+        new(accession, AmountKind.Fte, sfn, amount, orgR);
 
     private static FinalReportDto Calculate(
         IReadOnlyList<ProjectSfnAmount>? associated = null,
