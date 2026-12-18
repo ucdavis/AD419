@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
@@ -113,6 +113,32 @@ const report: FinalReport = {
       sfn: '202',
     },
   ],
+  nrs: {
+    columns: [
+      {
+        code: 'n/a',
+        header: 'Research Capacity Fund (Evans-Allen)',
+        isEmpty: true,
+        isFte: false,
+      },
+      {
+        code: '201',
+        header: 'Research Capacity Fund (Hatch)',
+        isEmpty: false,
+        isFte: false,
+      },
+      { code: '241', header: 'FTE Faculty Count', isEmpty: false, isFte: true },
+    ],
+    hasPi: true,
+    rows: [
+      {
+        accessionNumber: '1000001',
+        projectDirector: 'Smith, A',
+        projectNumber: 'CA-D-ABC-0001-H',
+        values: [null, 1000, 0.7],
+      },
+    ],
+  },
   pools: [
     {
       allocated: 80,
@@ -143,8 +169,72 @@ const report: FinalReport = {
     },
   ],
   pulledAt: '2026-12-17T22:14:00Z',
-  unplaced: [],
+  reeport: {
+    columns: [
+      { code: '220', header: 'State', isEmpty: false, isFte: false },
+      { code: '220', header: 'admin', isEmpty: true, isFte: false },
+      { code: '220', header: 'Total', isEmpty: false, isFte: false },
+      { code: '221', header: 'Total', isEmpty: false, isFte: false },
+    ],
+    hasPi: false,
+    rows: [
+      {
+        accessionNumber: '1000002',
+        projectDirector: null,
+        projectNumber: 'CA-D-ABC-0002-CG',
+        values: [143, null, 143, 0],
+      },
+    ],
+  },
+  unplaced: [
+    {
+      accessionNumber: '1000002',
+      is204: true,
+      kind: 'Expenses',
+      projectNumber: 'CA-D-ABC-0002-CG',
+      sfn: 'XYZ',
+      value: 9,
+    },
+  ],
 };
+
+// Captures the CSV an Export button downloads.
+function captureCsv() {
+  const blobs: Blob[] = [];
+  const original = URL.createObjectURL;
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    value: (blob: Blob) => {
+      blobs.push(blob);
+      return 'blob:final-reports';
+    },
+  });
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, 'click')
+    .mockImplementation(() => undefined);
+  return {
+    // jsdom's Blob has no text().
+    restore: () => {
+      if (original) {
+        Object.defineProperty(URL, 'createObjectURL', {
+          configurable: true,
+          value: original,
+        });
+      } else {
+        Reflect.deleteProperty(URL, 'createObjectURL');
+      }
+      click.mockRestore();
+    },
+    text: () =>
+      new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.addEventListener('load', () =>
+          resolve(String(reader.result).replace(/^\uFEFF/, ''))
+        );
+        reader.readAsText(blobs.at(-1)!);
+      }),
+  };
+}
 
 function mockApi(latest: FinalReport | null) {
   let snapshot = createWorkflowSnapshot({
@@ -190,6 +280,8 @@ describe('Final Reports stage', () => {
         'Dean’s office proration',
         'Below 0 (1)',
         'Final reports',
+        'REEport',
+        'NRS',
       ]);
       const row = screen.getByRole('row', { name: /CA-D-ABC-0001-H/ });
       expect(row).toHaveTextContent('$1,000.00');
@@ -268,6 +360,64 @@ describe('Final Reports stage', () => {
         screen.getByRole('row', { name: /CA-D-ABC-0001-H/ })
       ).toHaveTextContent('-$40.00');
     } finally {
+      cleanup();
+    }
+  });
+
+  it('shows the REEport sheet and exports it without the blank columns', async () => {
+    mockApi(report);
+    const user = userEvent.setup();
+    const csv = captureCsv();
+    const { cleanup } = renderRoute({ initialPath: '/workflow/final-reports' });
+
+    try {
+      await user.click(await screen.findByRole('tab', { name: 'REEport' }));
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'One final value has no column on this sheet, so it is left out: CA-D-ABC-0002-CG XYZ $9.'
+      );
+      expect(
+        screen.queryByRole('columnheader', { name: 'PI' })
+      ).not.toBeInTheDocument();
+      // The page shows the blank column; the export leaves it out.
+      expect(
+        screen.getByRole('columnheader', { name: /admin/ })
+      ).toBeInTheDocument();
+      const row = screen.getByRole('row', { name: /CA-D-ABC-0002-CG/ });
+      expect(within(row).getAllByText('$143')).toHaveLength(2);
+
+      await user.click(screen.getByRole('button', { name: 'Export' }));
+      const [header, line] = (await csv.text()).trim().split(/\r?\n/);
+      expect(header).toBe('Project #,Accession #,State,Total 220,Total 221');
+      expect(line).toBe('CA-D-ABC-0002-CG,1000002,143,143,0');
+    } finally {
+      csv.restore();
+      cleanup();
+    }
+  });
+
+  it('shows the NRS sheet with the PI and exports it without the n/a columns', async () => {
+    mockApi(report);
+    const user = userEvent.setup();
+    const csv = captureCsv();
+    const { cleanup } = renderRoute({ initialPath: '/workflow/final-reports' });
+
+    try {
+      await user.click(await screen.findByRole('tab', { name: 'NRS' }));
+      // The REEport value with no column is not listed here.
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      const row = screen.getByRole('row', { name: /CA-D-ABC-0001-H/ });
+      expect(row).toHaveTextContent('Smith, A');
+      expect(row).toHaveTextContent('$1,000');
+      expect(row).toHaveTextContent('0.7');
+
+      await user.click(screen.getByRole('button', { name: 'Export' }));
+      const [header, line] = (await csv.text()).trim().split(/\r?\n/);
+      expect(header).toBe(
+        'Project #,Accession #,PI,Research Capacity Fund (Hatch),FTE Faculty Count'
+      );
+      expect(line).toBe('CA-D-ABC-0001-H,1000001,"Smith, A",1000,0.7');
+    } finally {
+      csv.restore();
       cleanup();
     }
   });

@@ -54,7 +54,7 @@ export interface ClampedValue {
   value: number;
 }
 
-// A final value the workbook has no column for on the project's sheet.
+// A final value the NIFA sheets have no column for on the project's sheet.
 export interface UnplacedValue {
   accessionNumber: string;
   is204: boolean;
@@ -64,6 +64,31 @@ export interface UnplacedValue {
   value: number;
 }
 
+// One column of a NIFA sheet. isEmpty marks an n/a or blank sub-column,
+// which is always empty.
+export interface FinalReportSheetColumn {
+  code: string;
+  header: string;
+  isEmpty: boolean;
+  isFte: boolean;
+}
+
+// One project on a NIFA sheet. values line up with the sheet's columns and
+// are null for an empty column.
+export interface FinalReportSheetRow {
+  accessionNumber: string;
+  projectDirector: string | null;
+  projectNumber: string | null;
+  values: (number | null)[];
+}
+
+// NRS_UCD or REEport in the FY2025 layout.
+export interface FinalReportSheet {
+  columns: FinalReportSheetColumn[];
+  hasPi: boolean;
+  rows: FinalReportSheetRow[];
+}
+
 export interface FinalReport {
   clamped: ClampedValue[];
   columns: FinalReportColumn[];
@@ -71,9 +96,11 @@ export interface FinalReport {
   final: FinalReportProject[];
   initial: FinalReportProject[];
   netCredits: NetCredit[];
+  nrs: FinalReportSheet;
   pools: DeansOfficePool[];
   proration: FinalReportProject[];
   pulledAt: string;
+  reeport: FinalReportSheet;
   unplaced: UnplacedValue[];
 }
 

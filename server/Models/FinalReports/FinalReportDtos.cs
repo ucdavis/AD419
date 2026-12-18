@@ -39,7 +39,7 @@ public sealed record ClampedValueDto(
     decimal Value);
 
 /// <summary>
-/// A final value the workbook has no column for on the project's sheet
+/// A final value the NIFA sheets have no column for on the project's sheet
 /// (NRS_UCD, or REEport for 204 projects).
 /// </summary>
 public sealed record UnplacedValueDto(
@@ -49,6 +49,32 @@ public sealed record UnplacedValueDto(
     string Kind,
     string Sfn,
     decimal Value);
+
+/// <summary>
+/// One column of a NIFA sheet. IsEmpty marks an n/a or blank sub-column,
+/// which has no SFNs and is always empty.
+/// </summary>
+public sealed record FinalReportSheetColumnDto(string Header, string Code, bool IsFte, bool IsEmpty);
+
+/// <summary>
+/// One project on a NIFA sheet. Values line up with the sheet's columns and
+/// are null for an empty column. ProjectDirector is null on REEport, which
+/// has no PI column.
+/// </summary>
+public sealed record FinalReportSheetRowDto(
+    string AccessionNumber,
+    string? ProjectNumber,
+    string? ProjectDirector,
+    IReadOnlyList<decimal?> Values);
+
+/// <summary>A NIFA sheet: NRS_UCD or REEport, in the FY2025 layout.</summary>
+public sealed record FinalReportSheetDto(
+    bool HasPi,
+    IReadOnlyList<FinalReportSheetColumnDto> Columns,
+    IReadOnlyList<FinalReportSheetRowDto> Rows)
+{
+    public static readonly FinalReportSheetDto Empty = new(false, [], []);
+}
 
 public sealed record FinalReportDto(
     DateTimeOffset PulledAt,
@@ -62,4 +88,8 @@ public sealed record FinalReportDto(
     IReadOnlyList<ClampedValueDto> Clamped)
 {
     public IReadOnlyList<UnplacedValueDto> Unplaced { get; init; } = [];
+
+    public FinalReportSheetDto Reeport { get; init; } = FinalReportSheetDto.Empty;
+
+    public FinalReportSheetDto Nrs { get; init; } = FinalReportSheetDto.Empty;
 }

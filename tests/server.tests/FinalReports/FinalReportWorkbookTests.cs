@@ -73,19 +73,19 @@ public sealed class FinalReportWorkbookTests
     }
 
     [Fact]
-    public void A_204_value_on_a_non_204_project_goes_to_federal_other()
+    public void A_204_value_on_a_non_204_project_is_listed_and_not_in_federal_other()
     {
         var report = Report(extra: ("1000001", false, "Expenses:204", 7m));
 
-        FinalReportWorkbook.Unplaced(report).Should().BeEmpty();
+        FinalReportWorkbook.Unplaced(report).Should().ContainSingle().Which.Key.Should().Be("Expenses:204");
         using var workbook = Open(report, FinalReportAudience.Internal);
-        workbook.Worksheet("NRS_UCD").Cell("N4").GetDouble().Should().Be(37);
+        workbook.Worksheet("NRS_UCD").Cell("N4").GetDouble().Should().Be(30);
     }
 
     private static XLWorkbook Open(FinalReportDto report, FinalReportAudience audience) =>
         new(new MemoryStream(FinalReportWorkbook.Build(report, audience)));
 
-    private static FinalReportDto Report((string Accession, bool Is204, string Key, decimal Value)? extra = null)
+    internal static FinalReportDto Report((string Accession, bool Is204, string Key, decimal Value)? extra = null)
     {
         var hatch = new Dictionary<string, decimal>
         {

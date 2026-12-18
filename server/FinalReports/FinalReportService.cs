@@ -128,7 +128,9 @@ public sealed class FinalReportService(
             pulledAt);
         return report with
         {
-            Unplaced = FinalReportWorkbook.Unplaced(report)
+            Reeport = FinalReportSheets.Reeport(report),
+            Nrs = FinalReportSheets.Nrs(report),
+            Unplaced = FinalReportSheets.Unplaced(report)
                 .Select(item =>
                 {
                     var column = report.Columns.Single(candidate => candidate.Key == item.Key);

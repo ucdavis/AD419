@@ -12,6 +12,9 @@ import {
   type FinalReport,
   type FinalReportColumn,
   type FinalReportProject,
+  type FinalReportSheet,
+  type FinalReportSheetColumn,
+  type FinalReportSheetRow,
   finalReportQueryOptions,
 } from '@/queries/finalReports.ts';
 import { apiErrorMessage } from '@/queries/orgr.ts';
@@ -32,7 +35,9 @@ export type FinalReportsTabId =
   | 'credits'
   | 'proration'
   | 'below-zero'
-  | 'final';
+  | 'final'
+  | 'reeport'
+  | 'nrs';
 
 export const FINAL_REPORTS_TABS: {
   id: FinalReportsTabId;
@@ -63,6 +68,16 @@ export const FINAL_REPORTS_TABS: {
     id: 'final',
     label: 'Final reports',
     note: 'Initial after credits, plus the dean’s office share, plus the Field Station and CE Specialist uploads. Dollars are rounded to whole dollars and FTE to one decimal. Anything below 0 is reported as 0 and listed on the Below 0 tab.',
+  },
+  {
+    id: 'reeport',
+    label: 'REEport',
+    note: 'The 204 projects from Final reports in last year’s REEport layout. The export leaves out the blank sub-columns.',
+  },
+  {
+    id: 'nrs',
+    label: 'NRS',
+    note: 'The other projects from Final reports in last year’s NRS_UCD layout. Smith-Lever (SL) has no source here and is added by hand. The export leaves out the n/a columns.',
   },
 ];
 
@@ -450,6 +465,144 @@ function FinalTab({ report }: { report: FinalReport }) {
   );
 }
 
+// A sheet column's CSV header: its header, with the code added when another
+// column shares the header (REEport has several Total columns).
+function sheetCsvHeader(
+  column: FinalReportSheetColumn,
+  columns: FinalReportSheetColumn[]
+) {
+  const shared =
+    columns.filter((other) => other.header === column.header).length > 1;
+  return shared ? `${column.header} ${column.code}` : column.header;
+}
+
+function SheetTable({
+  filename,
+  sheet,
+}: {
+  filename: string;
+  sheet: FinalReportSheet;
+}) {
+  const valueColumns = sheet.columns.map(
+    (column, index): ColumnDef<FinalReportSheetRow> => ({
+      accessorFn: (row) => row.values[index],
+      cell: ({ getValue }) => {
+        const value = getValue<number | null>();
+        return value === null
+          ? ''
+          : formatAmount(column.isFte ? 'Fte' : 'Expenses', value, 'rounded');
+      },
+      header: () => (
+        <span className="flex flex-col items-end">
+          <span>{column.header}</span>
+          <span className="text-xs font-normal opacity-70">{column.code}</span>
+        </span>
+      ),
+      id: `column-${index}`,
+      meta: numberMeta,
+    })
+  );
+  const tableColumns: ColumnDef<FinalReportSheetRow>[] = [
+    {
+      accessorFn: (row) => row.projectNumber ?? '',
+      header: 'Project #',
+      id: 'projectNumber',
+    },
+    { accessorKey: 'accessionNumber', header: 'Accession #' },
+    ...(sheet.hasPi
+      ? [
+          {
+            accessorFn: (row: FinalReportSheetRow) => row.projectDirector ?? '',
+            header: 'PI',
+            id: 'projectDirector',
+          },
+        ]
+      : []),
+    ...valueColumns,
+  ];
+
+  // The export leaves out the columns that are always empty.
+  const exported = sheet.columns
+    .map((column, index) => ({ column, index }))
+    .filter(({ column }) => !column.isEmpty);
+  const flat: FlatRow[] = sheet.rows.map((row) => ({
+    accessionNumber: row.accessionNumber,
+    projectDirector: row.projectDirector,
+    projectNumber: row.projectNumber,
+    ...Object.fromEntries(
+      exported.map(({ index }) => [`column-${index}`, row.values[index]])
+    ),
+  }));
+  const csv: CsvColumn<FlatRow>[] = [
+    { header: 'Project #', key: 'projectNumber' },
+    { header: 'Accession #', key: 'accessionNumber' },
+    ...(sheet.hasPi ? [{ header: 'PI', key: 'projectDirector' }] : []),
+    ...exported.map(({ column, index }) => ({
+      header: sheetCsvHeader(
+        column,
+        exported.map((item) => item.column)
+      ),
+      key: `column-${index}`,
+    })),
+  ];
+
+  return (
+    <DataTable
+      columns={tableColumns}
+      data={sheet.rows}
+      initialState={{ pagination: { pageSize: 25 } }}
+      tableActions={
+        <ExportDataButton
+          columns={csv}
+          data={flat}
+          filename={filename}
+          label="Export"
+        />
+      }
+    />
+  );
+}
+
+function SheetTab({
+  filename,
+  is204,
+  report,
+  sheet,
+}: {
+  filename: string;
+  is204: boolean;
+  report: FinalReport;
+  sheet: FinalReportSheet;
+}) {
+  const unplaced = report.unplaced.filter((item) => item.is204 === is204);
+  return (
+    <div className="space-y-4">
+      {unplaced.length > 0 ? (
+        <div className="alert alert-warning" role="alert">
+          <span>
+            {unplaced.length === 1
+              ? 'One final value has no column on this sheet, so it is'
+              : `${unplaced.length} final values have no column on this sheet, so they are`}{' '}
+            left out:{' '}
+            {unplaced
+              .map(
+                (item) =>
+                  `${item.projectNumber ?? item.accessionNumber} ${item.kind === 'Fte' ? 'FTE ' : ''}${item.sfn} ${formatAmount(item.kind, item.value, 'rounded')}`
+              )
+              .join(', ')}
+            .
+          </span>
+        </div>
+      ) : null}
+      {sheet.rows.length === 0 ? (
+        <p>No project is on this sheet.</p>
+      ) : (
+        <SheetTable filename={filename} sheet={sheet} />
+      )}
+    </div>
+  );
+}
+
 export function FinalReportsStage({
   snapshot,
 }: {
@@ -538,6 +691,20 @@ export function FinalReportsStage({
               <ProrationTab report={report} />
             ) : activeId === 'final' ? (
               <FinalTab report={report} />
+            ) : activeId === 'reeport' ? (
+              <SheetTab
+                filename="final-reports-reeport.csv"
+                is204
+                report={report}
+                sheet={report.reeport}
+              />
+            ) : activeId === 'nrs' ? (
+              <SheetTab
+                filename="final-reports-nrs.csv"
+                is204={false}
+                report={report}
+                sheet={report.nrs}
+              />
             ) : (
               <BelowZeroTab report={report} />
             )}
