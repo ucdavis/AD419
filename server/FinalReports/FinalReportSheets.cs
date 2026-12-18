@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.RegularExpressions;
 using Server.Models.FinalReports;
 
@@ -21,7 +20,7 @@ public static partial class FinalReportSheets
 
     // NRS_UCD columns E to X. Column A (Id) is left out: nothing here has
     // the NRS id.
-    public static readonly IReadOnlyList<SheetColumn> NrsColumns =
+    private static readonly IReadOnlyList<SheetColumn> NrsColumns =
     [
         Money("E", "Research Capacity Fund (Evans-Allen)", "n/a"),
         Money("F", "Research Capacity Fund (Hatch)", "201", "201"),
@@ -46,7 +45,7 @@ public static partial class FinalReportSheets
     ];
 
     // "REEport _ UCD Formatted" columns C to AW.
-    public static readonly IReadOnlyList<SheetColumn> ReeportColumns =
+    private static readonly IReadOnlyList<SheetColumn> ReeportColumns =
     [
         Money("C", "Hatch ", "201", "201"),
         Money("D", "Multi St", "202", "202"),
@@ -120,7 +119,7 @@ public static partial class FinalReportSheets
     /// SFNs, or for a formula column the sum of the columns it adds. Null
     /// for an empty column.
     /// </summary>
-    public static IReadOnlyList<decimal?> Values(IReadOnlyList<SheetColumn> columns, FinalReportProjectDto project)
+    private static IReadOnlyList<decimal?> Values(IReadOnlyList<SheetColumn> columns, FinalReportProjectDto project)
     {
         var byLetter = new Dictionary<string, decimal>(StringComparer.Ordinal);
         var values = new List<decimal?>(columns.Count);
@@ -195,9 +194,9 @@ public static partial class FinalReportSheets
 
     /// <summary>
     /// One sheet column. Formula is the FY2025 cell formula with {0} for the
-    /// row; it only adds other columns of the same row.
+    /// row; it only adds other columns of the same row, and Values adds them.
     /// </summary>
-    public sealed record SheetColumn(
+    private sealed record SheetColumn(
         string Letter,
         string Header,
         string Code,
@@ -206,7 +205,5 @@ public static partial class FinalReportSheets
         bool IsFte)
     {
         public bool IsEmpty => Keys.Count == 0 && Formula is null;
-
-        public string FormulaFor(int row) => string.Format(CultureInfo.InvariantCulture, Formula!, row);
     }
 }

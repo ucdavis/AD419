@@ -324,7 +324,7 @@ describe('Final Reports stage', () => {
       await user.click(
         await screen.findByRole('tab', { name: 'Final reports' })
       );
-      // The export is the table on the page; there is no workbook download.
+      // The export is the table on the page.
       expect(
         screen.queryByRole('button', { name: /Download/ })
       ).not.toBeInTheDocument();

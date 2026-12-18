@@ -117,8 +117,3 @@ export const finalReportQueryOptions = () =>
       )) ?? null,
     queryKey: FINAL_REPORT_KEY,
   });
-
-export type FinalReportAudience = 'Internal' | 'Anr';
-
-export const finalReportWorkbookUrl = (audience: FinalReportAudience) =>
-  `/api/finalreports/workbook?audience=${audience}`;

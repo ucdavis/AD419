@@ -62,7 +62,7 @@ export const FINAL_REPORTS_TABS: {
   {
     id: 'below-zero',
     label: 'Below 0',
-    note: 'Final values below 0 after rounding. The report and the workbook show them as 0.',
+    note: 'Final values below 0 after rounding. The report shows them as 0.',
   },
   {
     id: 'final',
