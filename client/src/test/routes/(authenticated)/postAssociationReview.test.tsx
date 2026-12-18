@@ -50,6 +50,8 @@ function mockApi(latest: typeof pull | null) {
     http.get('/api/associationsapp/pull', () =>
       latest === null ? new HttpResponse(null, { status: 204 }) : HttpResponse.json(latest)
     ),
+    // Final Reports reads its report once the stage continues there.
+    http.get('/api/finalreports', () => new HttpResponse(null, { status: 204 })),
     http.put('/api/workflow/stages/post-association-review', () => {
       snapshot = createWorkflowSnapshot({
         ...completedUpstream,
@@ -84,7 +86,7 @@ describe('Post-Association Review stage', () => {
       );
       expect(
         screen.getByText(
-          `Matches the write of ${local(pull.writeCompletedAt)}. Every expense is associated.`
+          `Matches the write of ${local(pull.writeCompletedAt)}. Every expense is associated except what the dean’s office left unassociated, which Final Reports prorates.`
         )
       ).toBeInTheDocument();
     } finally {

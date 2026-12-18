@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Server.AssociationsApp;
+using Server.FinalReports;
 using Server.Assistant;
 using Server.AutoAssociations;
 using Server.Authorization;
@@ -98,6 +99,7 @@ builder.Services.AddScoped<IAssociationsAppStore, LinkedServerAssociationsAppSto
 builder.Services.AddScoped<IAssociationsAppWriter, AssociationsAppWriter>();
 builder.Services.AddScoped<IFinalDataStore, SqlFinalDataStore>();
 builder.Services.AddScoped<IAssociationsAppPuller, AssociationsAppPuller>();
+builder.Services.AddScoped<IFinalReportService, FinalReportService>();
 builder.Services.AddScoped<IJobCodeClassificationService, JobCodeClassificationService>();
 builder.Services.AddScoped<ImportRunOrchestrator>();
 builder.Services.AddSingleton<IImportRunStarter, ImportRunStarter>();

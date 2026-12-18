@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using Server.FinalReports;
 
 namespace Server.AssociationsApp;
 
@@ -141,8 +142,9 @@ public static class FinalPullCalculator
     }
 
     /// <summary>
-    /// After the under-$100 rows are added, every expense must be associated
-    /// in full, and every association must belong to an expense.
+    /// After the under-$100 rows are added, every expense but the dean's
+    /// office ones must be associated in full, and every association must
+    /// belong to an expense.
     /// </summary>
     public static void CheckComplete(DataTable expenses, DataTable finalAssociations)
     {
@@ -163,9 +165,15 @@ public static class FinalPullCalculator
                 $"{Count(orphans.Count)} associations have no expense in the Associations app. ExpenseIDs: {Ids(orphans)}.");
         }
 
+        // Dean's office expenses need not be associated: what is left of them
+        // is prorated across projects by the final report.
+        var mustAssociate = expenses.Rows.Cast<DataRow>()
+            .Where(row => !DeansOffice.Includes(Text(row["OrgR"])))
+            .ToList();
+
         // An expense written as $0.00 and 0.0000 FTE has nothing to
         // associate, so it may be left without an association.
-        var unassociated = expenses.Rows.Cast<DataRow>()
+        var unassociated = mustAssociate
             .Where(row => !sums.ContainsKey(Id(row)))
             .Where(row => Decimal(row["Expenses"]) != 0 || Decimal(row["FTE"]) != 0)
             .ToList();
@@ -182,7 +190,7 @@ public static class FinalPullCalculator
                 $"By OrgR: {string.Join(", ", byOrgR)}.");
         }
 
-        var partial = expenses.Rows.Cast<DataRow>()
+        var partial = mustAssociate
             .Where(row => Math.Abs(sums.GetValueOrDefault(Id(row)) - Decimal(row["Expenses"])) > Tolerance)
             .Select(Id)
             .ToList();
@@ -193,7 +201,7 @@ public static class FinalPullCalculator
                 $"by more than $0.01). ExpenseIDs: {Ids(partial)}.");
         }
 
-        var partialFte = expenses.Rows.Cast<DataRow>()
+        var partialFte = mustAssociate
             .Where(row => Math.Abs(fteSums.GetValueOrDefault(Id(row)) - Decimal(row["FTE"])) > FteTolerance)
             .Select(Id)
             .ToList();
