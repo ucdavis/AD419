@@ -897,6 +897,23 @@ public class WorkflowServiceTests
     }
 
     [Fact]
+    public async Task Final_reports_cannot_complete_without_a_pull_for_this_cycle()
+    {
+        await using var db = TestDbContextFactory.CreateInMemory();
+        await using var dataDb = TestDbContextFactory.CreateDataInMemory();
+        var puller = new FakeAssociationsAppPuller();
+        var service = new WorkflowService(db, dataDb, new FakeOrgRReviewSeeder(), new FakeAutoAssociationBuilder(), new FakeJobCodeClassificationService(), new FakeAssociationsAppWriter(), puller);
+        await CompleteThrough(service, WorkflowStageIds.PostAssociationReview);
+        puller.LatestByRun.Clear();
+
+        var result = await service.SetStageStatusAsync(WorkflowStageIds.FinalReports, WorkflowStageStatus.Complete, User, CancellationToken.None);
+
+        result.Should().BeNull();
+        (await db.WorkflowStageStates.AsNoTracking().SingleAsync(s => s.StageId == WorkflowStageIds.FinalReports))
+            .Status.Should().Be(WorkflowStageStatus.InProgress);
+    }
+
+    [Fact]
     public async Task A_failed_pull_leaves_manual_associations_in_progress()
     {
         await using var db = TestDbContextFactory.CreateInMemory();

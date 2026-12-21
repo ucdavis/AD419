@@ -398,6 +398,7 @@ public sealed class WorkflowService(
                     cancellationToken);
                 return !hasBlockingJobCode;
             case WorkflowStageIds.PostAssociationReview:
+            case WorkflowStageIds.FinalReports:
                 // The final report is built from the pull, so there must be
                 // one made against this cycle's data.
                 return await associationsAppPuller.GetLatestPullAsync(run, cancellationToken) is not null;
