@@ -92,7 +92,7 @@ export interface FinalReportSheetRow {
   values: (number | null)[];
 }
 
-// NRS_UCD or REEport in the FY2025 layout.
+// NRS_UCD in the FY2025 layout, or REEport with one column per SFN.
 export interface FinalReportSheet {
   columns: FinalReportSheetColumn[];
   hasPi: boolean;

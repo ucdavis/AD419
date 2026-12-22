@@ -3,10 +3,7 @@ import { http, HttpResponse } from 'msw';
 import { screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { QueryClient } from '@tanstack/react-query';
-import {
-  FINAL_REPORT_KEY,
-  type FinalReport,
-} from '@/queries/finalReports.ts';
+import { FINAL_REPORT_KEY, type FinalReport } from '@/queries/finalReports.ts';
 import { createWorkflowSnapshot, server } from '@/test/mswUtils.ts';
 import { renderRoute } from '@/test/routerUtils.tsx';
 
@@ -133,6 +130,12 @@ const report: FinalReport = {
         isFte: false,
       },
       { code: '241', header: 'FTE Faculty Count', isEmpty: false, isFte: true },
+      {
+        code: '242, 243',
+        header: 'FTE Research and Ext. Count',
+        isEmpty: false,
+        isFte: true,
+      },
     ],
     hasPi: true,
     rows: [
@@ -140,7 +143,7 @@ const report: FinalReport = {
         accessionNumber: '1000001',
         projectDirector: 'Smith, A',
         projectNumber: 'CA-D-ABC-0001-H',
-        values: [null, 1000, 0.7],
+        values: [null, 1000, 0.7, 0.3],
       },
     ],
   },
@@ -177,9 +180,7 @@ const report: FinalReport = {
   reeport: {
     columns: [
       { code: '220', header: 'State', isEmpty: false, isFte: false },
-      { code: '220', header: 'admin', isEmpty: true, isFte: false },
-      { code: '220', header: 'Total', isEmpty: false, isFte: false },
-      { code: '221', header: 'Total', isEmpty: false, isFte: false },
+      { code: '221', header: 'S&S', isEmpty: false, isFte: false },
     ],
     hasPi: false,
     rows: [
@@ -187,7 +188,7 @@ const report: FinalReport = {
         accessionNumber: '1000002',
         projectDirector: null,
         projectNumber: 'CA-D-ABC-0002-CG',
-        values: [143, null, 143, 0],
+        values: [143, 0],
       },
     ],
   },
@@ -314,14 +315,22 @@ describe('Final Reports stage', () => {
       expect(screen.getByRole('alert')).toHaveTextContent(
         'One dean’s office pool has no project with an amount in the same SFN, so it is not in the final report: 209 $25.00.'
       );
+      expect(
+        screen.queryByRole('columnheader', { name: 'Associated' })
+      ).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('heading', {
+          name: 'Each project’s share of Dean’s office prorations',
+        })
+      ).toBeInTheDocument();
       const share = screen.getAllByRole('row', { name: /CA-D-ABC-0001-H/ })[0];
       expect(share).toHaveTextContent('$57.14');
 
       // Pro-rated is what was spread: nothing, for the pool with no project.
       await user.click(screen.getAllByRole('button', { name: 'Export' })[0]);
       const lines = (await csv.text()).trim().split(/\r?\n/);
-      expect(lines[0]).toBe('Kind,SFN,Label,Associated,Pro-rated');
-      expect(lines).toContain('Expenses,209,,0,0');
+      expect(lines[0]).toBe('Kind,SFN,Label,Pro-rated');
+      expect(lines).toContain('Expenses,209,,0');
     } finally {
       csv.restore();
       cleanup();
@@ -417,7 +426,7 @@ describe('Final Reports stage', () => {
     }
   });
 
-  it('shows the REEport sheet and exports it without the blank columns', async () => {
+  it('shows the REEport sheet and exports it with the SFN before each header', async () => {
     mockApi(report);
     const user = userEvent.setup();
     const csv = captureCsv();
@@ -431,24 +440,20 @@ describe('Final Reports stage', () => {
       expect(
         screen.queryByRole('columnheader', { name: 'PI' })
       ).not.toBeInTheDocument();
-      // The page shows the blank column; the export leaves it out.
-      expect(
-        screen.getByRole('columnheader', { name: /admin/ })
-      ).toBeInTheDocument();
       const row = screen.getByRole('row', { name: /CA-D-ABC-0002-CG/ });
-      expect(within(row).getAllByText('$143')).toHaveLength(2);
+      expect(within(row).getByText('$143')).toBeInTheDocument();
 
       await user.click(screen.getByRole('button', { name: 'Export' }));
       const [header, line] = (await csv.text()).trim().split(/\r?\n/);
-      expect(header).toBe('Project #,Accession #,State,Total 220,Total 221');
-      expect(line).toBe('CA-D-ABC-0002-CG,1000002,143,143,0');
+      expect(header).toBe('Project #,Accession #,220 State,221 S&S');
+      expect(line).toBe('CA-D-ABC-0002-CG,1000002,143,0');
     } finally {
       csv.restore();
       cleanup();
     }
   });
 
-  it('shows the NRS sheet with the PI and exports it without the n/a columns', async () => {
+  it('shows the NRS sheet with the PI and exports it with the SFNs, without the n/a columns', async () => {
     mockApi(report);
     const user = userEvent.setup();
     const csv = captureCsv();
@@ -466,9 +471,9 @@ describe('Final Reports stage', () => {
       await user.click(screen.getByRole('button', { name: 'Export' }));
       const [header, line] = (await csv.text()).trim().split(/\r?\n/);
       expect(header).toBe(
-        'Project #,Accession #,PI,Research Capacity Fund (Hatch),FTE Faculty Count'
+        'Project #,Accession #,PI,201 Research Capacity Fund (Hatch),241 FTE Faculty Count,242 243 FTE Research and Ext. Count'
       );
-      expect(line).toBe('CA-D-ABC-0001-H,1000001,"Smith, A",1000,0.7');
+      expect(line).toBe('CA-D-ABC-0001-H,1000001,"Smith, A",1000,0.7,0.3');
     } finally {
       csv.restore();
       cleanup();
