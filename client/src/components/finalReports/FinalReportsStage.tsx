@@ -75,12 +75,12 @@ export const FINAL_REPORTS_TABS: {
   {
     id: 'reeport',
     label: 'REEport',
-    note: 'The 204 projects from Final reports in last year’s REEport layout. The export leaves out the blank sub-columns.',
+    note: 'The 204 projects from Final reports, one column per SFN in last year’s REEport order. The export puts the SFN before each header, such as 201 Hatch.',
   },
   {
     id: 'nrs',
     label: 'NRS',
-    note: 'The other projects from Final reports in last year’s NRS_UCD layout. Smith-Lever (SL) has no source here and is added by hand. The export leaves out the n/a columns.',
+    note: 'The other projects from Final reports in last year’s NRS_UCD layout. Smith-Lever (SL) has no source here and is added by hand. The export leaves out the n/a columns and puts the SFNs before each header, such as 221 222 223 Non Federal Other Funding.',
   },
 ];
 
@@ -270,13 +270,6 @@ const poolColumns: ColumnDef<DeansOfficePool>[] = [
   { accessorKey: 'sfn', header: 'SFN' },
   { accessorKey: 'label', header: 'Label' },
   {
-    accessorKey: 'basis',
-    cell: ({ getValue, row }) =>
-      formatAmount(row.original.kind, getValue<number>(), 'exact'),
-    header: 'Associated',
-    meta: numberMeta,
-  },
-  {
     accessorKey: 'allocated',
     cell: ({ getValue, row }) =>
       formatAmount(row.original.kind, getValue<number>(), 'exact'),
@@ -289,7 +282,6 @@ const poolCsv: CsvColumn<DeansOfficePool>[] = [
   { header: 'Kind', key: 'kind' },
   { header: 'SFN', key: 'sfn' },
   { header: 'Label', key: 'label' },
-  { header: 'Associated', key: 'basis' },
   { header: 'Pro-rated', key: 'allocated' },
 ];
 
@@ -428,7 +420,7 @@ function ProrationTab({ report }: { report: FinalReport }) {
           filename="final-reports-deans-office-proration.csv"
           precision="exact"
           rows={report.proration}
-          title="Each project’s share"
+          title="Each project’s share of Dean’s office prorations"
         />
       ) : null}
     </div>
@@ -508,15 +500,11 @@ function FinalTab({ report }: { report: FinalReport }) {
   );
 }
 
-// A sheet column's CSV header: its header, with the code added when another
-// column shares the header (REEport has several Total columns).
-function sheetCsvHeader(
-  column: FinalReportSheetColumn,
-  columns: FinalReportSheetColumn[]
-) {
-  const shared =
-    columns.filter((other) => other.header === column.header).length > 1;
-  return shared ? `${column.header} ${column.code}` : column.header;
+// The export puts each column's SFNs before its header, for VLOOKUPs:
+// "201 Hatch", or "221 222 223 Non Federal Other Funding" when the column
+// covers several.
+function sheetCsvHeader(column: FinalReportSheetColumn) {
+  return `${column.code.replaceAll(',', '')} ${column.header}`;
 }
 
 function SheetTable({
@@ -581,10 +569,7 @@ function SheetTable({
     { header: 'Accession #', key: 'accessionNumber' },
     ...(sheet.hasPi ? [{ header: 'PI', key: 'projectDirector' }] : []),
     ...exported.map(({ column, index }) => ({
-      header: sheetCsvHeader(
-        column,
-        exported.map((item) => item.column)
-      ),
+      header: sheetCsvHeader(column),
       key: `column-${index}`,
     })),
   ];

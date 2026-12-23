@@ -39,19 +39,22 @@ public sealed class FinalReportSheetsTests
     }
 
     [Fact]
-    public void Reeport_holds_the_204_projects_without_a_pi_and_adds_its_total_columns()
+    public void Reeport_holds_the_204_projects_without_a_pi_one_column_per_sfn()
     {
         var sheet = FinalReportSheets.Reeport(Report(extra: ("1000002", true, "Expenses:219", 20m)));
 
         sheet.HasPi.Should().BeFalse();
+        sheet.Columns.Select(column => column.Code).Should().Equal(
+            "201", "202", "203", "204", "205", "219", "209", "310", "308", "311", "316", "312",
+            "313", "314", "315", "318", "220", "221", "222", "223", "22F", "241", "242", "243", "244");
+        sheet.Columns.Should().NotContain(column => column.IsEmpty);
         var row = sheet.Rows.Should().ContainSingle().Subject;
         row.ProjectNumber.Should().Be("CA-D-ABC-0002-CG");
         row.ProjectDirector.Should().BeNull();
-        Value(sheet, row, "CSRS").Should().Be(500);             // C to G
-        Value(sheet, row, "332").Should().Be(20);               // Total Fed: Q to Y, plus the 219 and 209 totals
-        Value(sheet, row, "234 Total").Should().Be(520);        // CSRS + Fed + Non Fed
-        Value(sheet, row, "350").Should().Be(1.7m);             // SCI to OTHER
-        sheet.Columns.Count(column => column.IsEmpty).Should().Be(11);
+        Value(sheet, row, "204").Should().Be(500);
+        Value(sheet, row, "219").Should().Be(20);
+        Value(sheet, row, "242").Should().Be(1.5m);             // 242 + 245 + 246
+        Value(sheet, row, "244").Should().Be(0.2m);             // 244 + 247
     }
 
     [Fact]
@@ -87,10 +90,8 @@ public sealed class FinalReportSheetsTests
     private static int IndexOf(FinalReportSheetDto sheet, string code) =>
         sheet.Columns.Select((column, index) => (column, index)).First(item => item.column.Code == code).index;
 
-    // The value in the last column with this code: on REEport, the Total
-    // column of a group comes after its sub-columns.
     private static decimal? Value(FinalReportSheetDto sheet, FinalReportSheetRowDto row, string code) =>
-        row.Values[sheet.Columns.Select((column, index) => (column, index)).Last(item => item.column.Code == code).index];
+        row.Values[IndexOf(sheet, code)];
 
     // A project that is not 204 and a 204 project, with final values.
     private static FinalReportDto Report((string Accession, bool Is204, string Key, decimal Value)? extra = null)

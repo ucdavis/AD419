@@ -4,12 +4,12 @@ using Server.Models.FinalReports;
 namespace Server.FinalReports;
 
 /// <summary>
-/// The two NIFA sheets in the FY2025 layout: NRS_UCD for the projects that
-/// are not 204, and "REEport _ UCD Formatted" for the 204 projects. Each
-/// cell sums the project's final (rounded, never negative) values for the
-/// SFNs the column covers. Total columns add other columns, as the formulas
-/// in the FY2025 file do. A column with no SFNs and no formula is empty: an
-/// n/a column on NRS_UCD, or a blank sub-column on REEport.
+/// The two NIFA sheets: NRS_UCD in the FY2025 layout for the projects that
+/// are not 204, and REEport for the 204 projects with one column per SFN.
+/// Each cell sums the project's final (rounded, never negative) values for
+/// the SFNs the column covers. Total columns add other columns, as the
+/// formulas in the FY2025 file do. A column with no SFNs and no formula is
+/// empty: an n/a column on NRS_UCD.
 /// </summary>
 public static partial class FinalReportSheets
 {
@@ -44,56 +44,37 @@ public static partial class FinalReportSheets
         Formula("X", "Total", "350", "SUM(R{0}:W{0})", isFte: true),
     ];
 
-    // "REEport _ UCD Formatted" columns C to AW.
+    // REEport: one column per SFN, in the order of the FY2025 "REEport _ UCD
+    // Formatted" sheet, without its blank sub-columns and totals. Shannon
+    // fills the sheet with VLOOKUPs, so the code of each column is its SFN.
+    // The letters only name the columns; no formula refers to them.
     private static readonly IReadOnlyList<SheetColumn> ReeportColumns =
     [
-        Money("C", "Hatch ", "201", "201"),
+        Money("C", "Hatch", "201", "201"),
         Money("D", "Multi St", "202", "202"),
         Money("E", "McStenn", "203", "203"),
         Money("F", "C&G", "204", "204"),
         Money("G", "Animal Health or Evans-Allen or 1890 Extension or Smith Lever or Other NIFA", "205", "205", "SL"),
-        Formula("H", "Total", "CSRS", "SUM(C{0}:G{0})"),
-        Money("I", "USDA", "219", "219"),
-        Money("J", "c/g/f", "219"),
-        Money("K", "Admin", "219"),
-        Formula("L", "Total", "219", "SUM(I{0}:K{0})"),
-        Money("M", "NSF", "209", "209"),
-        Money("N", "Genetic", "209"),
-        Money("O", "Admin", "209"),
-        Formula("P", "Total", "209", "SUM(M{0}:O{0})"),
-        Money("Q", "DOE", "310", "310"),
-        Money("R", "AID", "308", "308"),
-        Money("S", "DOD", "311", "311"),
-        Money("T", "NIH", "316", "316"),
-        Money("U", "PHS", "312", "312"),
-        Money("V", "HHS", "313", "313"),
-        Money("W", "NASA", "314", "314"),
-        Money("X", "TVA", "315", "315"),
-        Money("Y", "Other Fed", "318", "318"),
-        Formula("Z", "Total  Fed", "332", "SUM(Q{0}:Y{0})+L{0}+P{0}"),
-        Money("AA", "State", "220", "220"),
-        Money("AB", "c/g/m/w", "220"),
-        Money("AC", "admin", "220"),
-        Formula("AD", "Total", "220", "SUM(AA{0}:AC{0})"),
-        Money("AE", "S&S", "221", "221"),
-        Money("AF", "Admin", "221"),
-        Formula("AG", "Total", "221", "SUM(AE{0}:AF{0})"),
-        Money("AH", "I/G/A", "222", "222"),
-        Money("AI", "c/g/g/w", "222"),
-        Money("AJ", "Admin", "222"),
-        Formula("AK", "Total", "222", "SUM(AH{0}:AJ{0})"),
-        Money("AL", "ONFF", "223", "223"),
-        Money("AM", "c/f//g/w", "223"),
-        Money("AN", "Admin", "223"),
-        Formula("AO", "Total", "223", "SUM(AL{0}:AN{0})"),
-        Money("AP", "REC", "22F", "22F"),
-        Formula("AQ", "Non Fed", "233 Total", "AD{0}+AG{0}+AK{0}+AO{0}+AP{0}"),
-        Formula("AR", " All Funds", "234 Total", "H{0}+Z{0}+AQ{0}"),
-        Staff("AS", "SCI", "241", "241"),
-        Staff("AT", "PROF", "242", "242", "245", "246"),
-        Staff("AU", "TECH", "243", "243"),
-        Staff("AV", "OTHER", "244", "244", "247"),
-        Formula("AW", "Total FTE", "350", "SUM(AS{0}:AV{0})", isFte: true),
+        Money("H", "USDA", "219", "219"),
+        Money("I", "NSF", "209", "209"),
+        Money("J", "DOE", "310", "310"),
+        Money("K", "AID", "308", "308"),
+        Money("L", "DOD", "311", "311"),
+        Money("M", "NIH", "316", "316"),
+        Money("N", "PHS", "312", "312"),
+        Money("O", "HHS", "313", "313"),
+        Money("P", "NASA", "314", "314"),
+        Money("Q", "TVA", "315", "315"),
+        Money("R", "Other Fed", "318", "318"),
+        Money("S", "State", "220", "220"),
+        Money("T", "S&S", "221", "221"),
+        Money("U", "I/G/A", "222", "222"),
+        Money("V", "ONFF", "223", "223"),
+        Money("W", "REC", "22F", "22F"),
+        Staff("X", "SCI", "241", "241"),
+        Staff("Y", "PROF", "242", "242", "245", "246"),
+        Staff("Z", "TECH", "243", "243"),
+        Staff("AA", "OTHER", "244", "244", "247"),
     ];
 
     private static readonly HashSet<string> NrsKeys = KeysOf(NrsColumns);

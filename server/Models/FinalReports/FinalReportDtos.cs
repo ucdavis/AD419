@@ -79,7 +79,7 @@ public sealed record FinalReportSheetRowDto(
     string? ProjectDirector,
     IReadOnlyList<decimal?> Values);
 
-/// <summary>A NIFA sheet: NRS_UCD or REEport, in the FY2025 layout.</summary>
+/// <summary>A NIFA sheet: NRS_UCD in the FY2025 layout, or REEport with one column per SFN.</summary>
 public sealed record FinalReportSheetDto(
     bool HasPi,
     IReadOnlyList<FinalReportSheetColumnDto> Columns,
