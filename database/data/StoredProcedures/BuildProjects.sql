@@ -60,7 +60,9 @@ BEGIN
         nv.[NifaSfn],
         pc.[ProjectNumber],
         pc.[SponsorAwardNumber],
-        pgm.[PrincipalInvestigatorNames]
+        -- piperson is the PI the Associations app shows, not
+        -- principal_investigator_person_name.
+        pgm.[PiPersons]
     FROM [data].[NifaProjectsForCycle](@CycleStart, @CycleEnd) nv
     LEFT JOIN [data].[v_PgmProjectSfnBuckets] pc
         ON pc.[AwardKey] = nv.[AwardKey]

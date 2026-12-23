@@ -65,6 +65,48 @@ public sealed class ProjectListSqlIntegrationTests(SqlServerDataDbFixture fixtur
             candidate.Source == "NIFA project suffix, PGM master data");
     }
 
+    [Fact]
+    public async Task Build_projects_takes_the_PI_from_PGM_piperson()
+    {
+        // pgm_master_data has two PI fields. The Associations app shows
+        // piperson, not principal_investigator_person_name.
+        await fixture.ClearDataTablesAsync();
+        await using var connection = new SqlConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await connection.ExecuteAsync(
+            """
+            INSERT INTO [data].[Sfns] ([Sfn], [Label]) VALUES ('201', 'Hatch');
+
+            INSERT INTO [data].[AssistanceListingNumbers] ([ProgramNumber], [FederalAgency030])
+            VALUES ('10.203', 'NATIONAL INSTITUTE OF FOOD AND AGRICULTURE');
+
+            INSERT INTO [data].[ActiveProjects]
+                ([ProjectNumber], [AccessionNumber], [UcpEmployeeId], [UcPathName], [Is204], [ExcludeFromUi],
+                 [Notes], [ProjectDirector], [PdEmailAddress])
+            VALUES ('CLEAN-H', 'A000001', '10000001', 'Clean Person', 0, 0, NULL, 'Clean PI', 'clean@example.test');
+
+            INSERT INTO [data].[AllProjects]
+                ([AccessionNumber], [ProjectNumber], [AwardNumber], [AwardKey], [Title], [OrganizationName],
+                 [Department], [ProjectDirector], [FundingSource], [DocumentType], [ProjectStatus], [Source],
+                 [ProjectStartDate], [ProjectEndDate])
+            VALUES ('A000001', 'CLEAN-H', 'AWD-1', 'AWARD1', 'Clean Hatch Project', 'CAES', 'Plant Sciences',
+                    'All PI 1', 'NIFA', 'Project', 'Active', 'NIF', '2024-10-01', '2025-09-30');
+
+            INSERT INTO [data].[PGMProjects]
+                ([ProjectId], [ProjectNumber], [AwardName], [SponsorAwardNumber], [SponsorAwardKey],
+                 [CfdaProgramNumber], [PrincipalInvestigatorNames], [PiPersons])
+            VALUES (1001, 'AE-CLEAN', 'Clean Award', 'AWARD-1', 'AWARD1', '10.203', 'Wrong, Field', 'Right, Person');
+            """);
+
+        await using var db = fixture.CreateDataDbContext();
+        var service = new ProjectListService(db, Configuration(), new RecordingExpenseReviewFilterCacheInvalidator());
+        await service.BuildProjectsAsync(Cycle(), CancellationToken.None);
+
+        var names = await connection.QueryAsync<string?>(
+            "SELECT [PrincipalInvestigatorNames] FROM [data].[Projects] WHERE [AccessionNumber] = 'A000001';");
+        names.Should().ContainSingle().Which.Should().Be("Right, Person");
+    }
+
     private async Task SeedProjectListScenarioAsync()
     {
         await using var connection = new SqlConnection(fixture.ConnectionString);
